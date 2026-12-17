@@ -405,7 +405,8 @@ interface EventState {
 	getNoPhotosToUpload: (eventId: string, userId: string) => Promise<boolean>;
 	leaveEvent: (
 		eventId: string,
-		userId: string
+		userId: string,
+		removeMedia?: boolean
 	) => Promise<{ success: boolean; isLastHost?: boolean }>;
 	removeParticipant: (
 		eventId: string,
@@ -1477,31 +1478,35 @@ export const useEventStore = create<EventState>((set, get) => {
 			}
 		},
 
-		leaveEvent: async (eventId: string, userId: string) => {
+		leaveEvent: async (eventId: string, userId: string, removeMedia = false) => {
 			try {
-				const { data: participants, error: fetchError } = await supabase
-					.from("event_participants")
-					.select("user_id, role")
-					.eq("event_id", eventId);
+				const { data, error } = await supabase.rpc("leave_event", {
+					p_event_id: eventId,
+					p_remove_media: removeMedia,
+				});
 
-				if (fetchError || !participants) {
+				if (error) throw error;
+				if (data?.status === "last_host") {
+					return { success: false, isLastHost: true };
+				}
+				if (data?.status !== "left") {
 					return { success: false };
 				}
 
-				const hosts = participants.filter((p) => p.role === "host");
-				const isUserHost = hosts.some((p) => p.user_id === userId);
-
-				if (isUserHost && hosts.length === 1) {
-					return { success: false, isLastHost: true };
+				const removals: [string, string[]][] = [
+					["event-photos", data.storage_paths ?? []],
+					["thumbnails", data.thumbnail_paths ?? []],
+				];
+				for (const [bucket, paths] of removals) {
+					for (let i = 0; i < paths.length; i += 100) {
+						const { error: storageError } = await supabase.storage
+							.from(bucket)
+							.remove(paths.slice(i, i + 100));
+						if (storageError) {
+							logger.error("Leave event storage delete error", storageError, { eventId, bucket });
+						}
+					}
 				}
-
-				const { error: deleteError } = await supabase
-					.from("event_participants")
-					.delete()
-					.eq("event_id", eventId)
-					.eq("user_id", userId);
-
-				if (deleteError) throw deleteError;
 
 				const pendingWithoutEvent = get().pendingUploads.filter((u) => u.eventId !== eventId);
 				await persistPendingUploads(pendingWithoutEvent, userId);

@@ -668,20 +668,27 @@ export default function EventScreen() {
 			return;
 		}
 
+		const leave = async (removeMedia: boolean) => {
+			const result = await leaveEvent(id, user.id, removeMedia);
+			if (result.success) {
+				router.replace("/(tabs)/events");
+			} else if (result.isLastHost) {
+				Alert.alert("Can't Leave", "You're the only host. You must delete the event to leave.");
+			}
+		};
+
+		if (mediaItems.some((m) => m.uploaded_by_user_id === user.id)) {
+			Alert.alert("Leave Event?", "Copies other people already saved stay with them.", [
+				{ text: "Leave and keep my photos", onPress: () => leave(false) },
+				{ text: "Leave and remove my photos", style: "destructive", onPress: () => leave(true) },
+				{ text: "Cancel", style: "cancel" },
+			]);
+			return;
+		}
+
 		Alert.alert("Leave Event?", "You will no longer have access to this event's media.", [
 			{ text: "Cancel", style: "cancel" },
-			{
-				text: "Leave",
-				style: "destructive",
-				onPress: async () => {
-					const result = await leaveEvent(id, user.id);
-					if (result.success) {
-						router.replace("/(tabs)/events");
-					} else if (result.isLastHost) {
-						Alert.alert("Can't Leave", "You're the only host. You must delete the event to leave.");
-					}
-				},
-			},
+			{ text: "Leave", style: "destructive", onPress: () => leave(false) },
 		]);
 	}
 

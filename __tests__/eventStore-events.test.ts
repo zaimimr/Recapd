@@ -606,19 +606,7 @@ describe("host updates event details", () => {
 
 describe("participant leaves an event", () => {
 	test("guest can leave and their local data is cleaned up", async () => {
-		const participantsChain = buildChain({
-			data: [
-				{ user_id: "host-1", role: "host" },
-				{ user_id: "guest-1", role: "guest" },
-			],
-			error: null,
-		});
-		const deleteChain = buildChain({ data: null, error: null });
-
-		supabase.from.mockImplementation(() => ({
-			...participantsChain,
-			delete: deleteChain.delete,
-		}));
+		supabase.rpc.mockResolvedValue({ data: { status: "left" }, error: null });
 
 		useEventStore.setState({
 			events: [{ ...mockEvent, userRole: "guest" } as any],
@@ -627,41 +615,77 @@ describe("participant leaves an event", () => {
 		const result = await useEventStore.getState().leaveEvent("event-1", "guest-1");
 
 		expect(result.success).toBe(true);
+		expect(supabase.rpc).toHaveBeenCalledWith("leave_event", {
+			p_event_id: "event-1",
+			p_remove_media: false,
+		});
+		expect(supabase.storage.from).not.toHaveBeenCalled();
+		expect(useEventStore.getState().events).toHaveLength(0);
+	});
+
+	test("leaving with removal deletes the stored files of the removed media", async () => {
+		supabase.rpc.mockResolvedValue({
+			data: {
+				status: "left",
+				storage_paths: ["event-1/guest-1/a.jpg", "event-1/guest-1/b.mp4"],
+				thumbnail_paths: ["event-1/guest-1/a_thumb.jpg"],
+			},
+			error: null,
+		});
+		const remove = jest.fn().mockResolvedValue({ error: null });
+		supabase.storage.from.mockReturnValue({ remove });
+
+		const result = await useEventStore.getState().leaveEvent("event-1", "guest-1", true);
+
+		expect(result.success).toBe(true);
+		expect(supabase.rpc).toHaveBeenCalledWith("leave_event", {
+			p_event_id: "event-1",
+			p_remove_media: true,
+		});
+		expect(supabase.storage.from.mock.calls).toEqual([["event-photos"], ["thumbnails"]]);
+		expect(remove.mock.calls).toEqual([
+			[["event-1/guest-1/a.jpg", "event-1/guest-1/b.mp4"]],
+			[["event-1/guest-1/a_thumb.jpg"]],
+		]);
+	});
+
+	test("a failed file removal does not undo the leave", async () => {
+		supabase.rpc.mockResolvedValue({
+			data: { status: "left", storage_paths: ["event-1/guest-1/a.jpg"], thumbnail_paths: [] },
+			error: null,
+		});
+		supabase.storage.from.mockReturnValue({
+			remove: jest.fn().mockResolvedValue({ error: new Error("storage down") }),
+		});
+		useEventStore.setState({ events: [{ ...mockEvent, userRole: "guest" } as any] });
+
+		const result = await useEventStore.getState().leaveEvent("event-1", "guest-1", true);
+
+		expect(result.success).toBe(true);
 		expect(useEventStore.getState().events).toHaveLength(0);
 	});
 
 	test("last remaining host cannot leave (must delete event instead)", async () => {
-		const participantsChain = buildChain({
-			data: [{ user_id: "host-1", role: "host" }],
-			error: null,
-		});
-
-		supabase.from.mockReturnValue(participantsChain);
+		supabase.rpc.mockResolvedValue({ data: { status: "last_host" }, error: null });
+		useEventStore.setState({ events: [mockEvent as any] });
 
 		const result = await useEventStore.getState().leaveEvent("event-1", "host-1");
 
 		expect(result.success).toBe(false);
 		expect(result.isLastHost).toBe(true);
+		expect(useEventStore.getState().events).toHaveLength(1);
 	});
 
-	test("host can leave if another host exists", async () => {
-		const participantsChain = buildChain({
-			data: [
-				{ user_id: "host-1", role: "host" },
-				{ user_id: "host-2", role: "host" },
-			],
-			error: null,
+	test("leaving fails when the caller is not a member or the request errors", async () => {
+		supabase.rpc.mockResolvedValueOnce({ data: { status: "not_member" }, error: null });
+		expect(await useEventStore.getState().leaveEvent("event-1", "guest-1")).toEqual({
+			success: false,
 		});
-		const deleteChain = buildChain({ data: null, error: null });
 
-		supabase.from.mockImplementation(() => ({
-			...participantsChain,
-			delete: deleteChain.delete,
-		}));
-
-		const result = await useEventStore.getState().leaveEvent("event-1", "host-1");
-
-		expect(result.success).toBe(true);
+		supabase.rpc.mockResolvedValueOnce({ data: null, error: new Error("offline") });
+		expect(await useEventStore.getState().leaveEvent("event-1", "guest-1")).toEqual({
+			success: false,
+		});
 	});
 });
 

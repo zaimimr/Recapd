@@ -39,7 +39,11 @@ export default function Terms() {
 			<p>
 				You retain ownership of all photos and videos you upload to Recapd. By sharing content, you
 				grant Recapd a limited license to store, display, and distribute your content to other event
-				participants. This license ends when you delete your content or leave the event.
+				participants. This license ends for any content you delete. When you leave an event you
+				choose whether to remove your photos and videos or keep sharing them with the event. If you
+				keep them, the license continues until you or a host delete them or the event expires.
+				Copies that other participants have already saved to their own devices are outside our
+				control and cannot be recalled.
 			</p>
 
 			<h2>Prohibited Content</h2>

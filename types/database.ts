@@ -439,6 +439,17 @@ export interface Database {
 				};
 				Returns: string;
 			};
+			leave_event: {
+				Args: {
+					p_event_id: string;
+					p_remove_media?: boolean;
+				};
+				Returns: {
+					status: "left" | "last_host" | "not_member";
+					storage_paths?: string[];
+					thumbnail_paths?: string[];
+				};
+			};
 			create_event_with_host: {
 				Args: {
 					p_event: Record<string, unknown>;
