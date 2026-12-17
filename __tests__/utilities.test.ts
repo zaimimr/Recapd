@@ -215,3 +215,39 @@ describe("editedEventExpiry", () => {
 		expect(editedEventExpiry(end, event).getTime()).toBe(Date.parse("2099-03-13T00:00:00Z"));
 	});
 });
+
+describe("dates read in English whatever the phone language", () => {
+	const RealDateTimeFormat = Intl.DateTimeFormat;
+
+	afterEach(() => {
+		Intl.DateTimeFormat = RealDateTimeFormat;
+	});
+
+	function pretendPhoneLocale(locale: string) {
+		Intl.DateTimeFormat = ((requested?: string, options?: Intl.DateTimeFormatOptions) =>
+			new RealDateTimeFormat(
+				requested ?? locale,
+				options
+			)) as unknown as typeof Intl.DateTimeFormat;
+	}
+
+	test("month names stay English on a Norwegian phone", () => {
+		pretendPhoneLocale("nb-NO");
+		const { formatLocalizedDate } = require("@/lib/utils");
+		expect(
+			formatLocalizedDate("2026-12-17T12:00:00Z", {
+				month: "long",
+				day: "numeric",
+				timeZone: "UTC",
+			})
+		).toBe("December 17");
+	});
+
+	test("the clock follows the phone, 24 hour in Norway and 12 hour in the US", () => {
+		const { formatLocalizedTime } = require("@/lib/utils");
+		pretendPhoneLocale("nb-NO");
+		expect(formatLocalizedTime("2026-12-17T15:05:00Z", { timeZone: "UTC" })).toBe("15:05");
+		pretendPhoneLocale("en-US");
+		expect(formatLocalizedTime("2026-12-17T15:05:00Z", { timeZone: "UTC" })).toMatch(/^3:05\sPM$/);
+	});
+});

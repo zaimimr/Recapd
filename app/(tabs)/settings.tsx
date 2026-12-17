@@ -375,7 +375,7 @@ export default function SettingsScreen() {
 								<Text style={styles.planSubtext}>
 									{isPro
 										? status.expiresAt
-											? `${status.willRenew ? "Renews" : "Expires"} ${status.expiresAt.toLocaleDateString()}`
+											? `${status.willRenew ? "Renews" : "Expires"} ${formatLocalizedDate(status.expiresAt, { dateStyle: "medium" })}`
 											: "Active subscription"
 										: SUBSCRIPTIONS_ENABLED
 											? currentPlanHighlights

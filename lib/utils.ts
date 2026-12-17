@@ -20,8 +20,18 @@ function toDate(value: DateInput): Date {
 	return value instanceof Date ? value : new Date(value);
 }
 
+const APP_LOCALE = "en";
+
+function deviceHourCycle(): Intl.DateTimeFormatOptions["hourCycle"] {
+	return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hourCycle;
+}
+
 export function formatLocalizedDate(value: DateInput, options: Intl.DateTimeFormatOptions): string {
-	return new Intl.DateTimeFormat(undefined, options).format(toDate(value));
+	const hourCycle = options.hour || options.timeStyle ? deviceHourCycle() : undefined;
+	return new Intl.DateTimeFormat(
+		APP_LOCALE,
+		hourCycle ? { ...options, hourCycle } : options
+	).format(toDate(value));
 }
 
 export function formatLocalizedTime(
