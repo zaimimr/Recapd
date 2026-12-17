@@ -235,7 +235,10 @@ async function copyToSources(
 	};
 }
 
-async function useInPlace(uri: string, knownSize: number | undefined): Promise<MaterializedSource> {
+async function readInPlace(
+	uri: string,
+	knownSize: number | undefined
+): Promise<MaterializedSource> {
 	const info = await getInfoAsync(stripUriDecorations(uri));
 	if (!info.exists || info.isDirectory) {
 		throw new UploadSourceUnavailableError("missing", `In-place source missing: ${uri}`);
@@ -285,7 +288,7 @@ export async function materializeUploadSource(
 	async function materializeImpl(): Promise<MaterializedSource> {
 		if (isUnderDocumentDirectory(uri)) {
 			try {
-				return await useInPlace(uri, knownSize);
+				return await readInPlace(uri, knownSize);
 			} catch (error) {
 				if (
 					error instanceof UploadSourceUnavailableError &&

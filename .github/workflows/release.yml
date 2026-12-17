@@ -47,15 +47,25 @@ env:
   EXPO_PUBLIC_SUBSCRIPTIONS_ENABLED: "true"
 
 jobs:
+  checks:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (vars.ENABLE_ANDROID_RELEASE == 'true' || vars.ENABLE_IOS_RELEASE == 'true'))
+    uses: ./.github/workflows/checks.yml
+
   # One number per release, decided once and written into the repo, so an
   # Android build and an iOS build cut from the same commit carry the same build
   # number even when they run hours apart.
+  #
+  # Nothing is bumped, tagged or built unless this commit passed every check.
   prepare:
     name: open the release
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' &&
        (vars.ENABLE_ANDROID_RELEASE == 'true' || vars.ENABLE_IOS_RELEASE == 'true'))
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
