@@ -124,6 +124,8 @@ export async function prepareBatch(
 	return files.filter((file): file is File => file !== null);
 }
 
+const STAGE_MAX_BYTES = 64 * 1024 * 1024;
+
 export function zipStream(
 	items: DownloadItem[],
 	names: string[],
@@ -133,12 +135,15 @@ export function zipStream(
 	async function* entries() {
 		for (const [index, item] of items.entries()) {
 			if (signal.aborted) return;
-			let staged: Blob;
+			let input: Blob | Response;
 			try {
 				const url = await originalUrl(item.storage_path);
 				const response = await fetchImpl(url, { signal });
 				if (!response.ok) throw new Error(`Download failed with status ${response.status}`);
-				staged = await countBytes(response, tracker.onBytes).blob();
+				const counted = countBytes(response, tracker.onBytes);
+				const size =
+					item.file_size_bytes ?? (item.media_type === "video" ? Number.POSITIVE_INFINITY : 0);
+				input = size <= STAGE_MAX_BYTES ? await counted.blob() : counted;
 			} catch {
 				if (signal.aborted) return;
 				tracker.onItemFailed();
@@ -146,7 +151,7 @@ export function zipStream(
 			}
 			const modified = new Date(item.captured_at);
 			yield {
-				input: staged,
+				input,
 				name: names[index],
 				lastModified: Number.isNaN(modified.getTime()) ? undefined : modified,
 			};
