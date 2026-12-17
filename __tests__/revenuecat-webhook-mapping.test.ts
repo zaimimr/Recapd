@@ -5,7 +5,6 @@ import {
 	PRO_ENTITLEMENT,
 	planTierUpdates,
 	refundedEventPassTransactionIds,
-	staleGuardFilter,
 	subscriberUpdate,
 } from "@/supabase/functions/revenuecat-webhook/mapping";
 
@@ -356,12 +355,6 @@ describe("stale event guard", () => {
 
 	it("falls back to now without an event timestamp", () => {
 		expect(eventSyncedAt({}, NOW)).toBe(new Date(NOW).toISOString());
-	});
-
-	it("only lets a write through when the stored sync is missing or not newer", () => {
-		expect(staleGuardFilter("2026-10-01T12:00:00.000Z")).toBe(
-			'subscription_synced_at.is.null,subscription_synced_at.lte."2026-10-01T12:00:00.000Z"'
-		);
 	});
 });
 

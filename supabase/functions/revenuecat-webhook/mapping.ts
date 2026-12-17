@@ -211,10 +211,6 @@ export function eventSyncedAt(input: unknown, nowMs: number): string {
 	return new Date(numberOrNull(asRecord(input).event_timestamp_ms) ?? nowMs).toISOString();
 }
 
-export function staleGuardFilter(syncedAt: string): string {
-	return `subscription_synced_at.is.null,subscription_synced_at.lte."${syncedAt}"`;
-}
-
 export function isAuthorized(header: string | null, secret: string | undefined): boolean {
 	if (!secret || !header) return false;
 	const encoder = new TextEncoder();

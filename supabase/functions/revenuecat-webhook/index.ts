@@ -5,7 +5,6 @@ import {
 	isAuthorized,
 	planTierUpdates,
 	refundedEventPassTransactionIds,
-	staleGuardFilter,
 	subscriberUpdate,
 	type TierUpdate,
 } from "./mapping.ts";
@@ -55,25 +54,15 @@ async function applyUpdate(
 	supabase: ReturnType<typeof getServiceSupabase>,
 	update: SyncedUpdate
 ): Promise<boolean> {
-	const { data, error } = await supabase
-		.from("users")
-		.update({ subscription_tier: update.tier, subscription_synced_at: update.syncedAt })
-		.eq("id", update.userId)
-		.or(staleGuardFilter(update.syncedAt))
-		.select("id");
+	const { data, error } = await supabase.rpc("apply_subscription_sync", {
+		p_user_id: update.userId,
+		p_tier: update.tier,
+		p_synced_at: update.syncedAt,
+		p_expires_at: update.expiresAt,
+		p_platform: update.platform,
+	});
 	if (error) throw error;
-	if (!data || data.length === 0) return false;
-
-	const { error: privateError } = await supabase.from("user_private_data").upsert(
-		{
-			user_id: update.userId,
-			subscription_expires_at: update.expiresAt,
-			subscription_platform: update.platform,
-		},
-		{ onConflict: "user_id" }
-	);
-	if (privateError) throw privateError;
-	return true;
+	return data === true;
 }
 
 Deno.serve(async (req: Request) => {
