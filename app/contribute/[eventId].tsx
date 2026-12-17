@@ -270,6 +270,7 @@ export default function ContributeScreen() {
 				includeVideos: true,
 				timeoutMs: 20000,
 				paddingMs: 2 * 60 * 1000,
+				isCancelled: () => scanRequestIdRef.current !== requestId,
 				onBatch: (batch) => {
 					if (scanRequestIdRef.current !== requestId) return;
 					const pageMedia = batch.filter(passesDurationLimit);

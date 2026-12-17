@@ -32,6 +32,7 @@ import {
 	PRO_MAX_VIDEO_DURATION_MS,
 	pickMediaFromLibrary,
 	saveToLibrary,
+	scanMediaInTimeRange,
 } from "@/lib/mediaLibrary";
 
 const mockRequestPermissions = MediaLibrary.requestPermissionsAsync as jest.Mock;
@@ -90,6 +91,31 @@ describe("getMediaInTimeRange", () => {
 
 		expect(result).toEqual([]);
 		expect(mockGetAssets).not.toHaveBeenCalled();
+	});
+
+	it("asks the library for the event window only", async () => {
+		grantPermissions();
+		mockGetAssets.mockResolvedValue({ assets: [], hasNextPage: false, endCursor: undefined });
+
+		await scanMediaInTimeRange(start, end, { paddingMs: 1000 });
+
+		expect(mockGetAssets).toHaveBeenCalledWith(
+			expect.objectContaining({ createdAfter: startMs - 1000, createdBefore: endMs + 1000 })
+		);
+	});
+
+	it("requests no further pages once the scan is cancelled", async () => {
+		grantPermissions();
+		let cancelled = false;
+		mockGetAssets.mockImplementation(async () => {
+			cancelled = true;
+			return { assets: generateAssets(5, startMs + 1000), hasNextPage: true, endCursor: "next" };
+		});
+
+		const result = await scanMediaInTimeRange(start, end, { isCancelled: () => cancelled });
+
+		expect(mockGetAssets).toHaveBeenCalledTimes(1);
+		expect(result.timedOut).toBe(false);
 	});
 
 	it("returns empty array when no photos are in range", async () => {

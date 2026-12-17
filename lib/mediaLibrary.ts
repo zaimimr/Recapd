@@ -67,6 +67,7 @@ export interface MediaScanOptions {
 	pageSize?: number;
 	onProgress?: (progress: MediaScanProgress) => void;
 	onBatch?: (media: LocalPhoto[], progress: MediaScanProgress) => void;
+	isCancelled?: () => boolean;
 }
 
 function assetToLocalPhoto(asset: MediaLibrary.Asset): LocalPhoto {
@@ -149,6 +150,7 @@ export async function scanMediaInTimeRange(
 		pageSize = DEFAULT_PAGE_SIZE,
 		onProgress,
 		onBatch,
+		isCancelled,
 	} = options;
 
 	const mediaTypes: MediaLibrary.MediaTypeValue[] = includeVideos ? ["photo", "video"] : ["photo"];
@@ -168,7 +170,7 @@ export async function scanMediaInTimeRange(
 	let scannedAssets = 0;
 	let timedOut = false;
 
-	while (hasMore && media.length < limit) {
+	while (hasMore && media.length < limit && !isCancelled?.()) {
 		if (Date.now() > deadline) {
 			timedOut = true;
 			onProgress?.({
@@ -185,6 +187,8 @@ export async function scanMediaInTimeRange(
 			sortBy: [MediaLibrary.SortBy.creationTime],
 			first: pageSize,
 			after: cursor,
+			createdAfter: startTimestamp,
+			createdBefore: endTimestamp,
 		});
 		scannedPages += 1;
 		scannedAssets += result.assets.length;
