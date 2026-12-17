@@ -9,6 +9,7 @@
 	--line: #f0e6e0;
 	--coral: #ff5e62;
 	--pink: #ff2d8e;
+	--pink-text: #b0125f;
 	--violet: #8b2fe0;
 	--warm: #ff7a45;
 	--accent: #ff2d8e;
@@ -309,7 +310,7 @@ a {
 	border-radius: 999px;
 	border: 1.5px solid rgba(255, 45, 142, 0.4);
 	background: transparent;
-	color: var(--pink);
+	color: var(--pink-text);
 	font-size: 0.95rem;
 	font-weight: 800;
 	transition:
@@ -494,7 +495,7 @@ a {
 	display: block;
 	font-size: 0.78rem;
 	font-weight: 800;
-	color: var(--pink);
+	color: var(--pink-text);
 	text-transform: uppercase;
 	letter-spacing: 0.14em;
 	margin-bottom: 6px;
