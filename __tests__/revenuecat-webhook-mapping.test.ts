@@ -4,6 +4,7 @@ import {
 	isAuthorized,
 	PRO_ENTITLEMENT,
 	planTierUpdates,
+	refundedEventPassTransactionIds,
 	staleGuardFilter,
 	subscriberUpdate,
 } from "@/supabase/functions/revenuecat-webhook/mapping";
@@ -361,5 +362,70 @@ describe("stale event guard", () => {
 		expect(staleGuardFilter("2026-10-01T12:00:00.000Z")).toBe(
 			'subscription_synced_at.is.null,subscription_synced_at.lte."2026-10-01T12:00:00.000Z"'
 		);
+	});
+});
+
+describe("refundedEventPassTransactionIds", () => {
+	function refund(overrides: Record<string, unknown> = {}) {
+		return {
+			type: "CANCELLATION",
+			cancel_reason: "CUSTOMER_SUPPORT",
+			app_user_id: USER,
+			product_id: "recapd_event_pass",
+			transaction_id: "2000001",
+			original_transaction_id: "2000001",
+			store: "APP_STORE",
+			...overrides,
+		};
+	}
+
+	it("returns the store transaction id of a refunded event pass", () => {
+		expect(refundedEventPassTransactionIds(refund())).toEqual(["2000001"]);
+	});
+
+	it("covers the test store product", () => {
+		expect(refundedEventPassTransactionIds(refund({ product_id: "event_pass" }))).toEqual([
+			"2000001",
+		]);
+	});
+
+	it("returns both identifiers when they differ", () => {
+		expect(
+			refundedEventPassTransactionIds(
+				refund({ transaction_id: "GPA.1", original_transaction_id: "GPA.0" })
+			)
+		).toEqual(["GPA.1", "GPA.0"]);
+	});
+
+	it("stringifies numeric identifiers and drops missing ones", () => {
+		expect(
+			refundedEventPassTransactionIds(
+				refund({ transaction_id: 2000001, original_transaction_id: null })
+			)
+		).toEqual(["2000001"]);
+		expect(
+			refundedEventPassTransactionIds(refund({ transaction_id: "", original_transaction_id: null }))
+		).toEqual([]);
+	});
+
+	it.each([
+		["a subscription refund", { product_id: "recapd_pro_yearly" }],
+		["a missing product", { product_id: undefined }],
+		["an unsubscribe", { cancel_reason: "UNSUBSCRIBE" }],
+		["a billing error", { cancel_reason: "BILLING_ERROR" }],
+		["the purchase itself", { type: "NON_RENEWING_PURCHASE", cancel_reason: undefined }],
+		["an expiration", { type: "EXPIRATION" }],
+		["a reversed refund", { type: "REFUND_REVERSED" }],
+	])("ignores %s", (_label, overrides) => {
+		expect(refundedEventPassTransactionIds(refund(overrides))).toEqual([]);
+	});
+
+	it("ignores payloads that are not events", () => {
+		expect(refundedEventPassTransactionIds(null)).toEqual([]);
+		expect(refundedEventPassTransactionIds("CANCELLATION")).toEqual([]);
+	});
+
+	it("leaves the tier plan of an event pass refund empty", () => {
+		expect(planTierUpdates(refund({ entitlement_ids: [] }), NOW)).toEqual([]);
 	});
 });

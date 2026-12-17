@@ -4,6 +4,7 @@ import {
 	eventSyncedAt,
 	isAuthorized,
 	planTierUpdates,
+	refundedEventPassTransactionIds,
 	staleGuardFilter,
 	subscriberUpdate,
 	type TierUpdate,
@@ -99,6 +100,16 @@ Deno.serve(async (req: Request) => {
 
 	const eventType = String((event as Record<string, unknown>).type ?? "");
 	try {
+		const refundedIds = refundedEventPassTransactionIds(event);
+		if (refundedIds.length > 0) {
+			const { data: refund, error: refundError } = await getServiceSupabase().rpc(
+				"revoke_event_pass",
+				{ p_transaction_ids: refundedIds }
+			);
+			if (refundError) throw refundError;
+			console.log(JSON.stringify({ eventType, refund }));
+		}
+
 		const updates = await planUpdates(event);
 		if (updates.length === 0) {
 			console.log(JSON.stringify({ eventType, applied: 0 }));

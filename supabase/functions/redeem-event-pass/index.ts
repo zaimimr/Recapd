@@ -12,6 +12,7 @@ interface RequestBody {
 
 interface NonSubscriptionPurchase {
 	id?: string;
+	store_transaction_id?: string | number;
 	purchase_date?: string;
 }
 
@@ -32,7 +33,10 @@ function jsonResponse(status: number, body: Record<string, unknown>) {
 	return new Response(JSON.stringify(body), { status, headers: jsonHeaders });
 }
 
-async function fetchEventPassTransactionIds(userId: string, apiKey: string): Promise<string[]> {
+async function fetchEventPassPurchases(
+	userId: string,
+	apiKey: string
+): Promise<NonSubscriptionPurchase[]> {
 	const response = await fetch(
 		`https://api.revenuecat.com/v1/subscribers/${encodeURIComponent(userId)}`,
 		{ headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" } }
@@ -45,9 +49,8 @@ async function fetchEventPassTransactionIds(userId: string, apiKey: string): Pro
 		body?.subscriber?.non_subscriptions ?? {};
 
 	return EVENT_PASS_PRODUCT_IDS.flatMap((productId) => nonSubscriptions[productId] ?? [])
-		.sort((a, b) => (a.purchase_date ?? "").localeCompare(b.purchase_date ?? ""))
-		.map((purchase) => purchase.id)
-		.filter((id): id is string => typeof id === "string" && id.length > 0);
+		.filter((purchase) => typeof purchase.id === "string" && purchase.id.length > 0)
+		.sort((a, b) => (a.purchase_date ?? "").localeCompare(b.purchase_date ?? ""));
 }
 
 Deno.serve(async (req) => {
@@ -137,8 +140,8 @@ Deno.serve(async (req) => {
 			});
 		}
 
-		const transactionIds = await fetchEventPassTransactionIds(callerProfile.id, apiKey);
-		if (transactionIds.length === 0) {
+		const purchases = await fetchEventPassPurchases(callerProfile.id, apiKey);
+		if (purchases.length === 0) {
 			return jsonResponse(402, {
 				success: false,
 				code: "no_purchase",
@@ -149,7 +152,10 @@ Deno.serve(async (req) => {
 		const { data: redemption, error: redeemError } = await service.rpc("redeem_event_pass", {
 			p_event_id: eventId,
 			p_user_id: callerProfile.id,
-			p_transaction_ids: transactionIds,
+			p_transaction_ids: purchases.map((purchase) => purchase.id),
+			p_store_transaction_ids: purchases.map((purchase) =>
+				purchase.store_transaction_id == null ? null : String(purchase.store_transaction_id)
+			),
 		});
 
 		if (redeemError) {

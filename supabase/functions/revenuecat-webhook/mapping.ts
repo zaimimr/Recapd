@@ -1,4 +1,5 @@
 export const PRO_ENTITLEMENT = "Recapd Pro";
+export const EVENT_PASS_PRODUCT_IDS = ["recapd_event_pass", "event_pass"];
 
 export type Tier = "pro" | "free";
 
@@ -131,6 +132,20 @@ export function planTierUpdates(input: unknown, nowMs: number): TierUpdate[] {
 	}
 
 	return [];
+}
+
+export function refundedEventPassTransactionIds(input: unknown): string[] {
+	if (!input || typeof input !== "object") return [];
+	const event = input as RawEvent;
+	if (event.type !== "CANCELLATION" || event.cancel_reason !== "CUSTOMER_SUPPORT") return [];
+	if (typeof event.product_id !== "string" || !EVENT_PASS_PRODUCT_IDS.includes(event.product_id)) {
+		return [];
+	}
+	const ids = [event.transaction_id, event.original_transaction_id]
+		.filter((id) => typeof id === "string" || typeof id === "number")
+		.map(String)
+		.filter((id) => id.length > 0);
+	return [...new Set(ids)];
 }
 
 function asRecord(value: unknown): RawEvent {
