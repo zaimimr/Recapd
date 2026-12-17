@@ -14,6 +14,7 @@ jest.mock("@/lib/supabase", () => {
 			"filter",
 			"is",
 			"limit",
+			"range",
 		];
 		methods.forEach((m) => {
 			chain[m] = jest.fn().mockReturnValue(chain);

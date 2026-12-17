@@ -177,6 +177,7 @@ export default function EventScreen() {
 	const {
 		currentEvent,
 		mediaItems,
+		mediaLoadedEventId,
 		pendingUploads,
 		isLoading,
 		fetchEventById,
@@ -195,6 +196,7 @@ export default function EventScreen() {
 		removeParticipant,
 		addPendingUploads,
 	} = useEventStore();
+	const mediaComplete = mediaLoadedEventId === id;
 	const isPro = useIsPro();
 	const plans = useSubscriptionPlans();
 	const [capturing, setCapturing] = useState(false);
@@ -439,7 +441,7 @@ export default function EventScreen() {
 	}
 
 	function handleDownloadAll() {
-		if (mediaItems.length === 0 || downloadingAll) return;
+		if (!mediaComplete || mediaItems.length === 0 || downloadingAll) return;
 
 		const othersMedia = mediaItems.filter((p) => p.uploaded_by_user_id !== user?.id);
 		if (othersMedia.length === 0 || othersMedia.length === mediaItems.length) {
@@ -820,8 +822,8 @@ export default function EventScreen() {
 
 							<StatRow
 								items={[
-									{ value: photoCount.toLocaleString(), label: "Photos" },
-									{ value: videoCount.toLocaleString(), label: "Videos" },
+									{ value: mediaComplete ? photoCount.toLocaleString() : "...", label: "Photos" },
+									{ value: mediaComplete ? videoCount.toLocaleString() : "...", label: "Videos" },
 									{ value: currentEvent.participant_count || 0, label: "Guests" },
 								]}
 							/>
@@ -855,7 +857,7 @@ export default function EventScreen() {
 								/>
 							) : null}
 
-							{mediaItems.length > 0 ? (
+							{mediaComplete && mediaItems.length > 0 ? (
 								<Button
 									label={
 										downloadingAll
@@ -944,7 +946,7 @@ export default function EventScreen() {
 						{mergedPhotos.length > 0 ? (
 							<View style={styles.feedHeader}>
 								<Eyebrow>The feed</Eyebrow>
-								<Pill label={`${mergedPhotos.length} items`} />
+								{mediaComplete ? <Pill label={`${mergedPhotos.length} items`} /> : null}
 							</View>
 						) : null}
 					</View>

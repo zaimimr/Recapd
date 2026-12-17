@@ -166,6 +166,38 @@ function upsertMediaItem(
 	return sortMediaItems([...items, newItem]);
 }
 
+const MEDIA_PAGE_SIZE = 1000;
+
+type MediaChange = (items: MediaItemWithUser[]) => MediaItemWithUser[];
+type MediaLoad = {
+	eventId: string;
+	rerun: boolean;
+	changes: MediaChange[];
+	promise: Promise<void>;
+};
+let mediaLoad: MediaLoad | null = null;
+
+async function fetchAllRows<T>(
+	fetchPage: (
+		from: number,
+		to: number
+	) => PromiseLike<{ data: T[] | null; error: unknown; count: number | null }>,
+	onPartial?: (rows: T[]) => void
+): Promise<T[]> {
+	const rows: T[] = [];
+	let total: number | null = null;
+	for (;;) {
+		const { data, error, count } = await fetchPage(rows.length, rows.length + MEDIA_PAGE_SIZE - 1);
+		if (error) throw error;
+		const page = data ?? [];
+		total = count ?? total;
+		rows.push(...page);
+		const done = total !== null ? rows.length >= total : page.length < MEDIA_PAGE_SIZE;
+		if (page.length === 0 || done) return rows;
+		onPartial?.(rows);
+	}
+}
+
 const MAX_SKELETON_CARDS = 2;
 
 export function buildMergedTimeline(
@@ -350,6 +382,7 @@ interface EventState {
 	events: EventWithParticipants[];
 	currentEvent: EventWithParticipants | null;
 	mediaItems: MediaItemWithUser[];
+	mediaLoadedEventId: string | null;
 	pendingUploads: PendingUpload[];
 	isLoading: boolean;
 	error: string | null;
@@ -457,6 +490,50 @@ function scheduleMediaRefetch(eventId: string, run: () => void) {
 
 export const useEventStore = create<EventState>((set, get) => {
 	let queueGeneration = 0;
+	const applyMediaChange = (change: MediaChange) => {
+		mediaLoad?.changes.push(change);
+		set((state) => ({ mediaItems: change(state.mediaItems) }));
+	};
+	const loadMediaItems = async (load: MediaLoad) => {
+		const { eventId } = load;
+		const show = (rows: MediaItemWithUser[], complete: boolean) => {
+			if (mediaLoad !== load) return;
+			const unique = [...new Map(rows.map((row) => [row.id, row])).values()];
+			set({
+				mediaItems: load.changes.reduce((items, change) => change(items), sortMediaItems(unique)),
+				isLoading: false,
+				...(complete && { mediaLoadedEventId: eventId }),
+			});
+		};
+		try {
+			set({ isLoading: true, error: null });
+			const refreshing = get().mediaLoadedEventId === eventId;
+			const rows = await fetchAllRows(
+				(from, to) =>
+					supabase
+						.from("media_items")
+						.select(
+							"*, uploader:users!uploaded_by_user_id(display_name)",
+							from === 0 ? { count: "exact" } : undefined
+						)
+						.eq("event_id", eventId)
+						.eq("visibility", "shared")
+						.order("captured_at", { ascending: true })
+						.order("id", { ascending: true })
+						.range(from, to),
+				refreshing ? undefined : (partial) => show(partial as MediaItemWithUser[], false)
+			);
+			show(rows as MediaItemWithUser[], true);
+		} catch (error) {
+			if (mediaLoad === load) {
+				logger.error("Fetch media items error", error, { eventId });
+				set({ error: "Failed to load photos", isLoading: false });
+			}
+		}
+		if (mediaLoad !== load) return;
+		mediaLoad = null;
+		if (load.rerun) await get().fetchMediaItems(eventId);
+	};
 	setUploadCallbacks({
 		getUploads: () => get().pendingUploads,
 		onComplete: async (upload, result) => {
@@ -474,9 +551,7 @@ export const useEventStore = create<EventState>((set, get) => {
 			}
 
 			if (result.mediaItem) {
-				set((state) => ({
-					mediaItems: upsertMediaItem(state.mediaItems, result.mediaItem as MediaItemWithUser),
-				}));
+				applyMediaChange((items) => upsertMediaItem(items, result.mediaItem as MediaItemWithUser));
 			} else {
 				// Native uploads insert the row themselves and realtime delivers it.
 				// Coalesce refetches so a burst of completions doesn't trigger one
@@ -518,6 +593,7 @@ export const useEventStore = create<EventState>((set, get) => {
 		events: [],
 		currentEvent: null,
 		mediaItems: [],
+		mediaLoadedEventId: null,
 		pendingUploads: [],
 		isLoading: false,
 		error: null,
@@ -812,27 +888,15 @@ export const useEventStore = create<EventState>((set, get) => {
 			}
 		},
 
-		fetchMediaItems: async (eventId: string) => {
-			try {
-				set({ isLoading: true, error: null });
-
-				const { data, error } = await supabase
-					.from("media_items")
-					.select("*, uploader:users!uploaded_by_user_id(display_name)")
-					.eq("event_id", eventId)
-					.eq("visibility", "shared")
-					.order("captured_at", { ascending: true });
-
-				if (error) throw error;
-
-				set({
-					mediaItems: sortMediaItems((data || []) as MediaItemWithUser[]),
-					isLoading: false,
-				});
-			} catch (error) {
-				logger.error("Fetch media items error", error, { eventId });
-				set({ error: "Failed to load photos", isLoading: false });
+		fetchMediaItems: (eventId: string) => {
+			if (mediaLoad?.eventId === eventId) {
+				mediaLoad.rerun = true;
+				return mediaLoad.promise;
 			}
+			const load: MediaLoad = { eventId, rerun: false, changes: [], promise: Promise.resolve() };
+			mediaLoad = load;
+			load.promise = loadMediaItems(load);
+			return load.promise;
 		},
 
 		subscribeToMediaItems: (eventId: string) => {
@@ -858,25 +922,17 @@ export const useEventStore = create<EventState>((set, get) => {
 										.single();
 									newItem.uploader = userData ?? { display_name: "Unknown" };
 								}
-								set((state) => ({
-									mediaItems: upsertMediaItem(state.mediaItems, newItem),
-								}));
+								applyMediaChange((items) => upsertMediaItem(items, newItem));
 							}
 						} else if (payload.eventType === "DELETE") {
 							const oldItem = payload.old as { id: string };
-							set((state) => ({
-								mediaItems: state.mediaItems.filter((item) => item.id !== oldItem.id),
-							}));
+							applyMediaChange((items) => items.filter((item) => item.id !== oldItem.id));
 						} else if (payload.eventType === "UPDATE") {
 							const updatedItem = payload.new as MediaItemWithUser;
 							if (updatedItem.visibility !== "shared") {
-								set((state) => ({
-									mediaItems: state.mediaItems.filter((item) => item.id !== updatedItem.id),
-								}));
+								applyMediaChange((items) => items.filter((item) => item.id !== updatedItem.id));
 							} else {
-								set((state) => ({
-									mediaItems: upsertMediaItem(state.mediaItems, updatedItem),
-								}));
+								applyMediaChange((items) => upsertMediaItem(items, updatedItem));
 							}
 						}
 					}
@@ -1312,14 +1368,18 @@ export const useEventStore = create<EventState>((set, get) => {
 
 			if (partError || !participants) return [];
 
-			const { data: photoCounts } = await supabase
-				.from("media_items")
-				.select("uploaded_by_user_id")
-				.eq("event_id", eventId)
-				.eq("visibility", "shared");
+			const photoCounts = await fetchAllRows((from, to) =>
+				supabase
+					.from("media_items")
+					.select("uploaded_by_user_id", from === 0 ? { count: "exact" } : undefined)
+					.eq("event_id", eventId)
+					.eq("visibility", "shared")
+					.order("id", { ascending: true })
+					.range(from, to)
+			).catch(() => []);
 
 			const countMap: Record<string, number> = {};
-			photoCounts?.forEach((item) => {
+			photoCounts.forEach((item) => {
 				if (item.uploaded_by_user_id) {
 					countMap[item.uploaded_by_user_id] = (countMap[item.uploaded_by_user_id] || 0) + 1;
 				}
@@ -1391,7 +1451,14 @@ export const useEventStore = create<EventState>((set, get) => {
 		resetLocalData: async (userId: string) => {
 			queueGeneration++;
 			const cleared = get().pendingUploads;
-			set({ events: [], currentEvent: null, mediaItems: [], pendingUploads: [], error: null });
+			set({
+				events: [],
+				currentEvent: null,
+				mediaItems: [],
+				mediaLoadedEventId: null,
+				pendingUploads: [],
+				error: null,
+			});
 			await AsyncStorage.removeItem(pendingKey(userId));
 			await Promise.all(cleared.map((upload) => deletePhotoGridThumbnail(upload.id)));
 		},
@@ -1402,16 +1469,24 @@ export const useEventStore = create<EventState>((set, get) => {
 			localPhotos: LocalPhoto[]
 		) => {
 			// Fetch all photos uploaded by this user for this event from Supabase
-			const { data: uploadedPhotos, error } = await supabase
-				.from("media_items")
-				.select("captured_at, width, height, media_type, duration_milliseconds")
-				.eq("event_id", eventId)
-				.eq("uploaded_by_user_id", userId);
-
-			if (error || !uploadedPhotos) {
+			const uploadedPhotos = await fetchAllRows((from, to) =>
+				supabase
+					.from("media_items")
+					.select(
+						"captured_at, width, height, media_type, duration_milliseconds",
+						from === 0 ? { count: "exact" } : undefined
+					)
+					.eq("event_id", eventId)
+					.eq("uploaded_by_user_id", userId)
+					.order("captured_at", { ascending: true })
+					.order("id", { ascending: true })
+					.range(from, to)
+			).catch((error) => {
 				logger.error("Error fetching uploaded photos", error, { eventId, userId });
-				return new Set<string>();
-			}
+				return null;
+			});
+
+			if (!uploadedPhotos) return new Set<string>();
 
 			const uploadedCandidates = uploadedPhotos
 				.map((photo) => ({
