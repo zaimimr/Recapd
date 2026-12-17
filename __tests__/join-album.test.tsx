@@ -51,6 +51,7 @@ jest.mock("@/store/eventStore", () => {
 		useEventStore,
 		EVENT_NOT_FOUND_ERROR: "Event not found",
 		EVENT_FULL_ERROR: "Event is full",
+		REMOVED_BY_HOST_ERROR: "Removed by host",
 	};
 });
 

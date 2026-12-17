@@ -320,6 +320,7 @@ async function loadPendingUploads(owner: string): Promise<PendingUpload[]> {
 
 export const EVENT_NOT_FOUND_ERROR = "Event not found";
 export const EVENT_FULL_ERROR = "Event is full";
+export const REMOVED_BY_HOST_ERROR = "Removed by host";
 
 export interface ParticipantWithUser extends EventParticipant {
 	user?: { display_name: string } | null;
@@ -786,6 +787,10 @@ export const useEventStore = create<EventState>((set, get) => {
 				});
 
 				if (error) {
+					if (error.message?.includes("removed_by_host")) {
+						set({ error: REMOVED_BY_HOST_ERROR, isLoading: false });
+						return false;
+					}
 					if (
 						error.code === "42501" ||
 						error.message?.toLowerCase().includes("row-level security")

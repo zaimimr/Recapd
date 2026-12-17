@@ -461,6 +461,19 @@ describe("free tier participant limit (12 people)", () => {
 		expect(useEventStore.getState().error).toBe("Event is full");
 	});
 
+	test("tells a guest the host removed that they cannot rejoin", async () => {
+		supabase.from.mockReturnValue(buildChain({ data: null, error: { code: "PGRST116" } }));
+		supabase.rpc.mockResolvedValue({
+			data: null,
+			error: { code: "42501", message: "removed_by_host" },
+		});
+
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-2", "ABC123");
+
+		expect(result).toBe(false);
+		expect(useEventStore.getState().error).toBe("Removed by host");
+	});
+
 	test("fails the join when the invite code stopped working", async () => {
 		supabase.from.mockReturnValue(buildChain({ data: null, error: { code: "PGRST116" } }));
 		supabase.rpc.mockResolvedValue({ data: null, error: null });

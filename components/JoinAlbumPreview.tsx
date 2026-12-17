@@ -7,7 +7,12 @@ import { space, theme, type } from "@/constants/theme";
 import { SUBSCRIPTIONS_ENABLED } from "@/lib/billing/config";
 import { formatLocalizedDate, formatLocalizedTimeRange } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
-import { EVENT_FULL_ERROR, type EventWithParticipants, useEventStore } from "@/store/eventStore";
+import {
+	EVENT_FULL_ERROR,
+	type EventWithParticipants,
+	REMOVED_BY_HOST_ERROR,
+	useEventStore,
+} from "@/store/eventStore";
 import { useSubscriptionPlans } from "@/store/subscriptionStore";
 import { getParticipantLimit } from "@/types/subscription";
 
@@ -61,6 +66,8 @@ export default function JoinAlbumPreview({ event }: { event: EventWithParticipan
 			router.replace(`/event/${event.id}?justJoined=true`);
 		} else if (useEventStore.getState().error === EVENT_FULL_ERROR) {
 			setRefusedAsFull(true);
+		} else if (useEventStore.getState().error === REMOVED_BY_HOST_ERROR) {
+			Alert.alert("Can't join", "The host removed you from this album.");
 		} else {
 			Alert.alert("Error", "Failed to join event. Please try again.");
 		}
