@@ -70,7 +70,7 @@ export default function Button({
 	) : (
 		<View style={styles.content}>
 			{icon ? <Icon name={icon} size={dims.icon} color={contentColor} /> : null}
-			<Text style={[styles.label, { color: contentColor, fontSize: dims.font }]} numberOfLines={1}>
+			<Text style={[styles.label, { color: contentColor, fontSize: dims.font }]} numberOfLines={2}>
 				{label}
 			</Text>
 			{iconRight ? <Icon name={iconRight} size={dims.icon} color={contentColor} /> : null}
@@ -78,8 +78,9 @@ export default function Button({
 	);
 
 	const shell: ViewStyle = {
-		height: dims.height,
+		minHeight: dims.height,
 		paddingHorizontal: dims.padding,
+		paddingVertical: space.sm,
 		borderRadius: radius.lg,
 		alignSelf: full ? "stretch" : "flex-start",
 		alignItems: "center",
@@ -135,6 +136,8 @@ const styles = StyleSheet.create({
 	label: {
 		fontWeight: type.subheading.fontWeight,
 		letterSpacing: -0.2,
+		textAlign: "center",
+		flexShrink: 1,
 	},
 	pressed: {
 		opacity: 0.82,
