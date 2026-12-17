@@ -49,7 +49,11 @@ export function setupNotificationHandler() {
 	handlerConfigured = true;
 }
 
-export async function registerForPushNotifications(): Promise<string | null> {
+export async function registerForPushNotifications({
+	prompt = false,
+}: {
+	prompt?: boolean;
+} = {}): Promise<string | null> {
 	if (!Device.isDevice) {
 		logger.warn("Push notifications require a physical device");
 		return null;
@@ -58,7 +62,7 @@ export async function registerForPushNotifications(): Promise<string | null> {
 	const { status: existingStatus } = await Notifications.getPermissionsAsync();
 	let finalStatus = existingStatus;
 
-	if (existingStatus !== "granted") {
+	if (existingStatus !== "granted" && prompt) {
 		const { status } = await Notifications.requestPermissionsAsync();
 		finalStatus = status;
 	}
@@ -81,6 +85,13 @@ export async function registerForPushNotifications(): Promise<string | null> {
 	const token = await Notifications.getExpoPushTokenAsync({ projectId });
 
 	return token.data;
+}
+
+export async function syncPushToken(userId: string, options?: { prompt?: boolean }): Promise<void> {
+	const token = await registerForPushNotifications(options);
+	if (token) {
+		await savePushToken(userId, token);
+	}
 }
 
 export async function savePushToken(userId: string, token: string): Promise<void> {

@@ -21,6 +21,7 @@ import {
 import Icon, { type IconName } from "@/components/ui/Icon";
 import { radius, space, theme, type } from "@/constants/theme";
 import { SUBSCRIPTIONS_ENABLED } from "@/lib/billing/config";
+import { syncPushToken } from "@/lib/notifications";
 import {
 	openSystemSettings,
 	requestCameraAccess,
@@ -217,6 +218,10 @@ export default function SettingsScreen() {
 		if (outcome === "needs_settings") {
 			openSystemSettings();
 			return;
+		}
+
+		if (outcome === "granted" && user?.id) {
+			await syncPushToken(user.id);
 		}
 
 		checkPermissions();

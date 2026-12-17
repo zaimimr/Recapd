@@ -44,7 +44,7 @@ import { getEventStatus } from "@/lib/eventStatus";
 import { logger } from "@/lib/logger";
 import { captureWithCamera, requestMediaPermissions } from "@/lib/mediaLibrary";
 import { markNotificationPromptSeen, shouldShowNotificationPrompt } from "@/lib/notificationPrompt";
-import { registerForPushNotifications, savePushToken } from "@/lib/notifications";
+import { syncPushToken } from "@/lib/notifications";
 import { openSystemSettings, requestCameraAccess } from "@/lib/permissions";
 import {
 	clearRecapdQueue,
@@ -616,9 +616,8 @@ export default function EventScreen() {
 	async function handleEnableNotifications() {
 		await markNotificationPromptSeen();
 		setNotificationPromptVisible(false);
-		const token = await registerForPushNotifications();
-		if (token && user?.id) {
-			await savePushToken(user.id, token);
+		if (user?.id) {
+			await syncPushToken(user.id, { prompt: true });
 		}
 	}
 

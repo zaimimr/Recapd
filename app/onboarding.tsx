@@ -5,6 +5,7 @@ import { Button, Field, Screen, ScreenScroll, SectionHeader } from "@/components
 import Icon, { type IconName } from "@/components/ui/Icon";
 import { CONTENT_MAX_WIDTH, radius, space, theme, type } from "@/constants/theme";
 import { markNotificationPromptSeen } from "@/lib/notificationPrompt";
+import { syncPushToken } from "@/lib/notifications";
 import {
 	openSystemSettings,
 	type PermissionOutcome,
@@ -95,6 +96,9 @@ export default function OnboardingScreen() {
 		setIsRequesting(true);
 		const outcome = await requestNotificationAccess();
 		await markNotificationPromptSeen();
+		if (outcome === "granted" && user?.id) {
+			await syncPushToken(user.id);
+		}
 		setIsRequesting(false);
 
 		handlePermissionOutcome(

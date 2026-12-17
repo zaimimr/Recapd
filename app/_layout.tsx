@@ -32,11 +32,7 @@ import {
 	traceScreen,
 } from "@/lib/logger";
 import { installUploadQueueKicker } from "@/lib/networkKick";
-import {
-	registerForPushNotifications,
-	savePushToken,
-	setupNotificationHandler,
-} from "@/lib/notifications";
+import { setupNotificationHandler, syncPushToken } from "@/lib/notifications";
 import { configureRecapdUploader, refreshUploaderConfig } from "@/lib/recapdUploaderBridge";
 import { initSentry, Sentry, setSentryUser } from "@/lib/sentry";
 import { supabase } from "@/lib/supabase";
@@ -163,11 +159,7 @@ function RootLayoutNav() {
 
 	useEffect(() => {
 		if (!user?.id) return;
-		registerForPushNotifications().then((token) => {
-			if (token) {
-				savePushToken(user.id, token);
-			}
-		});
+		void syncPushToken(user.id);
 		initializeSubscription(user.id);
 	}, [user?.id, initializeSubscription]);
 

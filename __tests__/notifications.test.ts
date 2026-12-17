@@ -118,14 +118,29 @@ describe("registering a device for push notifications", () => {
 		expect(token).toBe("ExponentPushToken[abc123]");
 	});
 
-	test("prompts for permission when not previously granted", async () => {
+	test("stays silent when permission is not granted", async () => {
 		jest.resetModules();
+		const consoleSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+		mockRequestPermissionsAsync.mockClear();
+		mockGetPermissionsAsync.mockResolvedValue({ status: "undetermined" });
+
+		const { registerForPushNotifications } = require("@/lib/notifications");
+		const token = await registerForPushNotifications();
+
+		expect(mockRequestPermissionsAsync).not.toHaveBeenCalled();
+		expect(token).toBeNull();
+		consoleSpy.mockRestore();
+	});
+
+	test("prompts for permission when the user asked for notifications", async () => {
+		jest.resetModules();
+		mockRequestPermissionsAsync.mockClear();
 		mockGetPermissionsAsync.mockResolvedValue({ status: "denied" });
 		mockRequestPermissionsAsync.mockResolvedValue({ status: "granted" });
 		mockGetExpoPushTokenAsync.mockResolvedValue({ data: "ExponentPushToken[abc123]" });
 
 		const { registerForPushNotifications } = require("@/lib/notifications");
-		const token = await registerForPushNotifications();
+		const token = await registerForPushNotifications({ prompt: true });
 
 		expect(mockRequestPermissionsAsync).toHaveBeenCalled();
 		expect(token).toBe("ExponentPushToken[abc123]");
@@ -138,7 +153,7 @@ describe("registering a device for push notifications", () => {
 		mockRequestPermissionsAsync.mockResolvedValue({ status: "denied" });
 
 		const { registerForPushNotifications } = require("@/lib/notifications");
-		const token = await registerForPushNotifications();
+		const token = await registerForPushNotifications({ prompt: true });
 
 		expect(token).toBeNull();
 		consoleSpy.mockRestore();
