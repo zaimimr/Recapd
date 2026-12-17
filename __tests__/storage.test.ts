@@ -62,6 +62,7 @@ import {
 	deleteCachedDownload,
 	downloadPhoto,
 	getDownloadedPhotoIds,
+	getDownloadFileName,
 	isPhotoDownloaded,
 	markPhotoDownloaded,
 	resolveStorageUrl,
@@ -545,6 +546,23 @@ describe("storage", () => {
 
 				expect(mockedDeleteAsync).not.toHaveBeenCalled();
 			});
+		});
+	});
+
+	describe("getDownloadFileName", () => {
+		it.each([
+			["e/u/1_a.png", "photo", "recapd_m1.png"],
+			["e/u/1_a.HEIC", "photo", "recapd_m1.heic"],
+			["e/u/1_a.jpg", "photo", "recapd_m1.jpg"],
+			["e/u/1_a.mov", "video", "recapd_m1.mov"],
+			["e/u/1_a.mp4", "video", "recapd_m1.mp4"],
+		] as const)("stages %s with its original extension", (storagePath, mediaType, expected) => {
+			expect(getDownloadFileName("m1", storagePath, mediaType)).toBe(expected);
+		});
+
+		it("falls back to the media type default when the path has no extension", () => {
+			expect(getDownloadFileName("m1", "e/u/noext", "photo")).toBe("recapd_m1.jpg");
+			expect(getDownloadFileName("m1", "e/u/noext", "video")).toBe("recapd_m1.mp4");
 		});
 	});
 

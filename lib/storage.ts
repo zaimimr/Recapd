@@ -1040,6 +1040,14 @@ export function useVideoPlaybackUri(media: VideoPlaybackSource | null | undefine
 	return uri;
 }
 
+export function getDownloadFileName(
+	mediaId: string,
+	storagePath: string,
+	mediaType: MediaType
+): string {
+	return `recapd_${mediaId}.${getPathExtension(storagePath, mediaType)}`;
+}
+
 export async function downloadPhoto(storagePath: string, fileName: string): Promise<string> {
 	const localUri = `${cacheDirectory}${fileName}`;
 	let downloadResult: Awaited<ReturnType<typeof downloadAsync>>;

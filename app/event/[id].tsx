@@ -57,6 +57,7 @@ import {
 	describeDownloadFailure,
 	downloadPhoto,
 	getDownloadedPhotoIds,
+	getDownloadFileName,
 	markPhotoDownloaded,
 } from "@/lib/storage";
 import { formatLocalizedDate, formatLocalizedTimeRange } from "@/lib/utils";
@@ -501,8 +502,10 @@ export default function EventScreen() {
 			setDownloadProgress({ current: i + 1, total: mediaToDownload.length });
 
 			try {
-				const extension = media.media_type === "video" ? "mp4" : "jpg";
-				const localUri = await downloadPhoto(media.storage_path, `recapd_${media.id}.${extension}`);
+				const localUri = await downloadPhoto(
+					media.storage_path,
+					getDownloadFileName(media.id, media.storage_path, media.media_type)
+				);
 				try {
 					const asset = await saveToLibrary(localUri);
 					if (asset) {

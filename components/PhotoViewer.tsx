@@ -28,6 +28,7 @@ import {
 	deleteCachedDownload,
 	describeDownloadFailure,
 	downloadPhoto,
+	getDownloadFileName,
 	isPhotoDownloaded,
 	markPhotoDownloaded,
 	usePhotoThumbnailUrl,
@@ -426,10 +427,9 @@ export default function PhotoViewer({
 				return;
 			}
 
-			const extension = isVideo ? "mp4" : "jpg";
 			const localUri = await downloadPhoto(
 				currentPhoto.storage_path,
-				`recapd_${currentPhoto.id}.${extension}`
+				getDownloadFileName(currentPhoto.id, currentPhoto.storage_path, currentPhoto.media_type)
 			);
 
 			let asset: Awaited<ReturnType<typeof saveToLibrary>>;
