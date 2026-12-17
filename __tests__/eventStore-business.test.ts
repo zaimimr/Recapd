@@ -956,6 +956,27 @@ describe("loadPendingUploads (via initializePendingUploads)", () => {
 		expect(useEventStore.getState().pendingUploads).toHaveLength(0);
 	});
 
+	test("resetting local data drops the queue, its thumbnails and the loaded albums", async () => {
+		const { deletePhotoGridThumbnail } = require("@/lib/storage");
+		(AsyncStorage.removeItem as jest.Mock).mockClear();
+		useEventStore.setState({
+			events: [{ id: "evt1" }] as any,
+			currentEvent: { id: "evt1" } as any,
+			mediaItems: [{ id: "m1" }] as any,
+			pendingUploads: [{ id: "upload-1", userId: "user1", eventId: "evt1" }] as any,
+		});
+
+		await useEventStore.getState().resetLocalData("user1");
+
+		const state = useEventStore.getState();
+		expect(state.events).toEqual([]);
+		expect(state.currentEvent).toBeNull();
+		expect(state.mediaItems).toEqual([]);
+		expect(state.pendingUploads).toEqual([]);
+		expect(AsyncStorage.removeItem).toHaveBeenCalledWith("recapd_pending_uploads:user1");
+		expect(deletePhotoGridThumbnail).toHaveBeenCalledWith("upload-1");
+	});
+
 	test("switching and clearing B preserves A and restores A exactly once", async () => {
 		const stored = [
 			{

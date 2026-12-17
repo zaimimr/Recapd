@@ -396,6 +396,7 @@ interface EventState {
 		failureReason?: UploadFailureReason;
 	})[];
 	initializePendingUploads: (userId?: string | null) => Promise<void>;
+	resetLocalData: (userId: string) => Promise<void>;
 	getUploadedPhotoIdsForEvent: (
 		eventId: string,
 		userId: string,
@@ -1379,6 +1380,14 @@ export const useEventStore = create<EventState>((set, get) => {
 			} catch {
 				logger.warn("Could not restore pending uploads");
 			}
+		},
+
+		resetLocalData: async (userId: string) => {
+			queueGeneration++;
+			const cleared = get().pendingUploads;
+			set({ events: [], currentEvent: null, mediaItems: [], pendingUploads: [], error: null });
+			await AsyncStorage.removeItem(pendingKey(userId));
+			await Promise.all(cleared.map((upload) => deletePhotoGridThumbnail(upload.id)));
 		},
 
 		getUploadedPhotoIdsForEvent: async (

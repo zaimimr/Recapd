@@ -58,6 +58,7 @@ import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { deleteAsync, downloadAsync, getInfoAsync } from "expo-file-system/legacy";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import {
+	clearDownloadedPhotos,
 	createVideoThumbnailUri,
 	deleteCachedDownload,
 	downloadPhoto,
@@ -777,6 +778,14 @@ describe("storage", () => {
 				"recapd_downloaded_photos",
 				JSON.stringify(["b"])
 			);
+		});
+	});
+
+	describe("clearDownloadedPhotos", () => {
+		it("forgets every saved photo", async () => {
+			await clearDownloadedPhotos();
+
+			expect(mockedAsyncStorage.removeItem).toHaveBeenCalledWith("recapd_downloaded_photos");
 		});
 	});
 

@@ -29,6 +29,7 @@ import {
 	requestPhotoAccess,
 	VISUAL_MEDIA,
 } from "@/lib/permissions";
+import { resetProfile } from "@/lib/resetProfile";
 import { formatLocalizedDate } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
 import {
@@ -61,7 +62,6 @@ export default function SettingsScreen() {
 	const { upgrade } = useLocalSearchParams<{ upgrade?: string }>();
 	const user = useAuthStore((state) => state.user);
 	const updateDisplayName = useAuthStore((state) => state.updateDisplayName);
-	const logout = useAuthStore((state) => state.logout);
 
 	function handleResetProfile() {
 		Alert.alert(
@@ -69,7 +69,7 @@ export default function SettingsScreen() {
 			"This signs you out on this device and clears your local data. Events you created stay live for guests.",
 			[
 				{ text: "Cancel", style: "cancel" },
-				{ text: "Reset", style: "destructive", onPress: () => logout() },
+				{ text: "Reset", style: "destructive", onPress: () => resetProfile() },
 			]
 		);
 	}

@@ -1179,6 +1179,17 @@ export function markPhotoDownloaded(mediaItemId: string): Promise<void> {
 	return downloadedIdsWrite;
 }
 
+export function clearDownloadedPhotos(): Promise<void> {
+	downloadedIdsWrite = downloadedIdsWrite.then(async () => {
+		try {
+			await AsyncStorage.removeItem(DOWNLOADED_PHOTOS_KEY);
+		} catch (error) {
+			logger.warn("Save history reset failed", error);
+		}
+	});
+	return downloadedIdsWrite;
+}
+
 export async function getDownloadedPhotoIds(): Promise<Set<string>> {
 	return new Set(await readDownloadedIds());
 }
