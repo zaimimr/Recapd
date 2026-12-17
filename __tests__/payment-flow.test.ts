@@ -40,6 +40,16 @@ const mockSupabaseUpdate = jest.fn();
 const mockSupabaseUpsert = jest.fn();
 const mockSupabaseFrom = jest.fn();
 
+jest.mock("@/lib/activeProfile", () => ({ hasActiveProfile: jest.fn().mockResolvedValue(true) }));
+jest.mock("@react-native-async-storage/async-storage", () => ({
+	__esModule: true,
+	default: {
+		getItem: jest.fn().mockResolvedValue(null),
+		setItem: jest.fn().mockResolvedValue(undefined),
+		removeItem: jest.fn().mockResolvedValue(undefined),
+	},
+}));
+
 jest.mock("expo-constants", () => ({
 	__esModule: true,
 	default: { appOwnership: "standalone", executionEnvironment: "bare" },
