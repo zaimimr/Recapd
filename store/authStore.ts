@@ -185,6 +185,12 @@ async function getUserByAuthUserId(authUserId: string): Promise<User | null> {
 	return data?.auth_user_id === authUserId ? (data as User) : null;
 }
 
+async function recoverProfile(authUserId: string, deviceId: string): Promise<User | null> {
+	const { data, error } = await supabase.rpc("recover_profile", { p_device_id: deviceId });
+	if (error) throw error;
+	return data ? getUserByAuthUserId(authUserId) : null;
+}
+
 async function syncPrivateUserData(userId: string, updates: UserPrivateDataUpdate): Promise<void> {
 	const payload: UserPrivateDataInsert = {
 		user_id: userId,
@@ -249,7 +255,12 @@ export const useAuthStore = create<AuthState>()(
 
 						const authUserId = session.user.id;
 						if (get().user?.auth_user_id !== authUserId) set({ user: null });
-						const user = await getUserByAuthUserId(authUserId);
+						const user =
+							(await getUserByAuthUserId(authUserId)) ??
+							(await recoverProfile(authUserId, deviceId).catch((error) => {
+								logger.warn("Profile recovery failed during auth init", error);
+								return null;
+							}));
 						if (!(await subjectIsCurrent(authUserId))) {
 							set({ user: null, isLoading: false, isInitialized: true });
 							return;
@@ -323,7 +334,8 @@ export const useAuthStore = create<AuthState>()(
 
 					const authUserId = session.user.id;
 					if (get().user?.auth_user_id !== authUserId) set({ user: null });
-					const existingUser = await getUserByAuthUserId(authUserId);
+					const existingUser =
+						(await getUserByAuthUserId(authUserId)) ?? (await recoverProfile(authUserId, deviceId));
 					if (!(await subjectIsCurrent(authUserId))) throw new Error("Session changed");
 					if (existingUser) {
 						set({ user: existingUser, isLoading: false });
@@ -381,6 +393,14 @@ export const useAuthStore = create<AuthState>()(
 
 			logout: async () => {
 				try {
+					const userId = get().user?.id;
+					if (userId) {
+						const { error } = await supabase
+							.from("user_private_data")
+							.update({ device_id: null })
+							.eq("user_id", userId);
+						if (error) logger.warn("Failed to release device binding", error, { userId });
+					}
 					await supabase.auth.signOut();
 				} catch (error) {
 					logger.warn("Supabase sign out failed", error);

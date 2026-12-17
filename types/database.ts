@@ -445,6 +445,12 @@ export interface Database {
 				};
 				Returns: string;
 			};
+			recover_profile: {
+				Args: {
+					p_device_id: string;
+				};
+				Returns: string | null;
+			};
 		};
 		Enums: {
 			telemetry_event_kind: TelemetryEventKind;

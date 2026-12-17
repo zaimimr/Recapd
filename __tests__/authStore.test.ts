@@ -48,6 +48,7 @@ jest.mock("@/lib/supabase", () => {
 		buildChain,
 		supabase: {
 			from: jest.fn().mockReturnValue(buildChain()),
+			rpc: jest.fn().mockResolvedValue({ data: null, error: null }),
 			auth,
 		},
 	};
@@ -123,6 +124,7 @@ beforeEach(() => {
 		error: null,
 	});
 	supabase.auth.signOut.mockResolvedValue({ error: null });
+	supabase.rpc.mockResolvedValue({ data: null, error: null });
 });
 
 describe("returning user opens the app", () => {
@@ -545,6 +547,91 @@ describe("changing display name", () => {
 		expect(result).toBe(false);
 		expect(useAuthStore.getState().user?.display_name).toBe("Test User");
 		consoleSpy.mockRestore();
+	});
+});
+
+describe("lost session on a known phone", () => {
+	const recovered = { ...mockUser, auth_user_id: "auth-user-2" };
+
+	beforeEach(() => {
+		SecureStore.getItemAsync.mockResolvedValue("ios-vendor-id-123");
+		supabase.auth.getSession.mockResolvedValue({
+			data: { session: { user: { id: "auth-user-2" } } },
+			error: null,
+		});
+	});
+
+	afterEach(() => {
+		SecureStore.getItemAsync.mockResolvedValue(null);
+	});
+
+	test("gets the old profile back instead of starting over", async () => {
+		supabase.rpc.mockResolvedValue({ data: "user-1", error: null });
+		supabase.from
+			.mockReturnValueOnce(buildChain({ data: null, error: null }))
+			.mockReturnValue(buildChain({ data: recovered, error: null }));
+
+		await useAuthStore.getState().initializeAuth();
+
+		expect(supabase.rpc).toHaveBeenCalledWith("recover_profile", {
+			p_device_id: "ios-vendor-id-123",
+		});
+		expect(useAuthStore.getState().user).toEqual(recovered);
+	});
+
+	test("stays signed out when the phone is unknown", async () => {
+		supabase.from.mockReturnValue(buildChain({ data: null, error: null }));
+
+		await useAuthStore.getState().initializeAuth();
+
+		expect(supabase.rpc).toHaveBeenCalledTimes(1);
+		expect(useAuthStore.getState().user).toBeNull();
+		expect(useAuthStore.getState().isInitialized).toBe(true);
+	});
+
+	test("does not ask for recovery when the session already has a profile", async () => {
+		supabase.from.mockReturnValue(buildChain({ data: recovered, error: null }));
+
+		await useAuthStore.getState().initializeAuth();
+
+		expect(supabase.rpc).not.toHaveBeenCalled();
+	});
+
+	test("creating a profile returns the old one and inserts nothing", async () => {
+		supabase.rpc.mockResolvedValue({ data: "user-1", error: null });
+		const first = buildChain({ data: null, error: null });
+		const second = buildChain({ data: recovered, error: null });
+		supabase.from.mockReturnValueOnce(first).mockReturnValue(second);
+
+		const user = await useAuthStore.getState().createUser("Someone New");
+
+		expect(user).toEqual(recovered);
+		expect(first.insert).not.toHaveBeenCalled();
+		expect(second.insert).not.toHaveBeenCalled();
+	});
+
+	test("creates nothing while recovery cannot be checked", async () => {
+		supabase.rpc.mockResolvedValue({ data: null, error: { message: "network" } });
+		const chain = buildChain({ data: null, error: null });
+		supabase.from.mockReturnValue(chain);
+
+		const user = await useAuthStore.getState().createUser("Someone New");
+
+		expect(user).toBeNull();
+		expect(chain.insert).not.toHaveBeenCalled();
+	});
+
+	test("resetting the profile releases the phone", async () => {
+		useAuthStore.setState({ user: mockUser });
+		const chain = buildChain({ data: null, error: null });
+		supabase.from.mockReturnValue(chain);
+
+		await useAuthStore.getState().logout();
+
+		expect(supabase.from).toHaveBeenCalledWith("user_private_data");
+		expect(chain.update).toHaveBeenCalledWith({ device_id: null });
+		expect(chain.eq).toHaveBeenCalledWith("user_id", "user-1");
+		expect(supabase.auth.signOut).toHaveBeenCalled();
 	});
 });
 
