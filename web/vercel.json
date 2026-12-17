@@ -9,7 +9,11 @@
 			"destination": "/api/kit/print?code=:code"
 		},
 		{
-			"source": "/((?!api|assets|kit|\\.well-known|icon\\.png|app-store-badge\\.svg|google-play-badge\\.png|screenshots|robots\\.txt|sitemap\\.xml).*)",
+			"source": "/(privacy|support|terms)",
+			"destination": "/index.html"
+		},
+		{
+			"source": "/guest/:code",
 			"destination": "/index.html"
 		}
 	],

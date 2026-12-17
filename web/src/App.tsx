@@ -4,6 +4,7 @@ import { clearChunkReloadFlag } from "./chunkReload";
 import ChunkReloadBoundary from "./components/ChunkReloadBoundary";
 import { hub, occasions } from "./occasions";
 import Home from "./pages/Home";
+import NotFound from "./pages/NotFound";
 import Occasion from "./pages/Occasion";
 import Occasions from "./pages/Occasions";
 import Privacy from "./pages/Privacy";
@@ -52,6 +53,7 @@ export default function App() {
 					</ChunkReloadBoundary>
 				}
 			/>
+			<Route path="*" element={<NotFound />} />
 		</Routes>
 	);
 }

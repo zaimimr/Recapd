@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { pages, renderPage, sitemap } from "./src/seo";
+import { pages, renderNotFound, renderPage, sitemap } from "./src/seo";
 
 function staticPages(): Plugin {
 	let outDir = "dist";
@@ -19,6 +19,7 @@ function staticPages(): Plugin {
 				mkdirSync(dir, { recursive: true });
 				writeFileSync(join(dir, "index.html"), renderPage(template, page));
 			}
+			writeFileSync(join(outDir, "404.html"), renderNotFound(template));
 			writeFileSync(join(outDir, "sitemap.xml"), sitemap(new Date().toISOString().slice(0, 10)));
 		},
 	};

@@ -155,6 +155,28 @@ export function renderPage(template: string, page: Page) {
 		.replace('<div id="root"></div>', () => `<div id="root"><main>${page.body}</main></div>`);
 }
 
+export const notFound = {
+	title: "Page not found | Recapd",
+	heading: "Page not found",
+	copy: "This page does not exist. It may have moved, or the link may be wrong.",
+	links: [
+		{ name: "Recapd home", path: "/" },
+		{ name: hub.kicker, path: `/${hub.slug}` },
+		{ name: "Support", path: "/support" },
+	] satisfies Link[],
+};
+
+export function renderNotFound(template: string) {
+	const body = [
+		`<h1>${escapeHtml(notFound.heading)}</h1>`,
+		`<p>${escapeHtml(notFound.copy)}</p>`,
+		linkList(notFound.links),
+	].join("");
+	return setAttribute(template, /(<meta name="robots" content=")[^"]*(")/, "noindex")
+		.replace(/<title>[^<]*<\/title>/, () => `<title>${escapeHtml(notFound.title)}</title>`)
+		.replace('<div id="root"></div>', () => `<div id="root"><main>${body}</main></div>`);
+}
+
 export function sitemap(lastmod: string) {
 	const entries: Pick<Page, "path" | "alternates">[] = [
 		{ path: "/", alternates: [] },
