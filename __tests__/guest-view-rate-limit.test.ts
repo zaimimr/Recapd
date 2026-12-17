@@ -51,24 +51,26 @@ describe("guest-view rate limits", () => {
 		await expect(checkRateLimit(rpc, "list", "203.0.113.9", SECRET)).resolves.toBe(0);
 	});
 
-	it("fails open on database errors", async () => {
-		await expect(
-			checkRateLimit(
-				fakeRpc({ data: null, error: { message: "down" } }).rpc,
-				"list",
-				"1.1.1.1",
-				SECRET
-			)
-		).resolves.toBe(0);
-		await expect(
-			checkRateLimit(fakeRpc(new Error("boom")).rpc, "list", "1.1.1.1", SECRET)
-		).resolves.toBe(0);
+	it("reports unavailable limits for database failures and malformed results", async () => {
+		for (const result of [
+			{ data: null, error: { message: "down" } },
+			new Error("boom"),
+			{ data: null, error: null },
+			{ data: -1, error: null },
+			{ data: "0", error: null },
+		]) {
+			await expect(
+				checkRateLimit(fakeRpc(result).rpc, "list", "1.1.1.1", SECRET)
+			).resolves.toBeNull();
+		}
 	});
 
-	it("does not share one bucket between visitors without a known ip", async () => {
-		const { rpc, calls } = fakeRpc({ data: 99, error: null });
-		await expect(checkRateLimit(rpc, "list", null, SECRET)).resolves.toBe(0);
-		expect(calls).toHaveLength(0);
+	it("uses bounded separate fallback buckets for missing addresses", async () => {
+		const { rpc, calls } = fakeRpc({ data: 42, error: null });
+		await expect(checkRateLimit(rpc, "list", null, SECRET)).resolves.toBe(42);
+		await expect(checkRateLimit(rpc, "image", null, SECRET)).resolves.toBe(42);
+		expect(calls.map((call) => call.p_limit)).toEqual([30, 600]);
+		expect(calls[0].p_bucket).not.toBe(calls[1].p_bucket);
 	});
 
 	it("keeps list and image buckets apart for the same ip", async () => {

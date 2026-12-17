@@ -36,16 +36,15 @@ export async function checkRateLimit(
 	scope: RateScope,
 	ip: string | null,
 	secret: string
-): Promise<number> {
-	if (!ip) return 0;
+): Promise<number | null> {
 	try {
 		const { data, error } = await rpc("guest_view_rate_limit_hit", {
-			p_bucket: await rateLimitBucket(scope, ip, secret),
+			p_bucket: await rateLimitBucket(scope, ip || "unknown", secret),
 			p_limit: RATE_LIMITS[scope],
 			p_window_seconds: RATE_WINDOW_SECONDS,
 		});
-		return !error && typeof data === "number" && data > 0 ? data : 0;
+		return !error && typeof data === "number" && Number.isInteger(data) && data >= 0 ? data : null;
 	} catch {
-		return 0;
+		return null;
 	}
 }

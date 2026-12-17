@@ -249,12 +249,14 @@ Deno.serve(async (req) => {
 	const secret = Deno.env.get("GUEST_VIEW_IMAGE_SECRET");
 	if (!secret) return json({ error: "server_error" }, 500, origin);
 	const supabase = serviceClient();
-	const retryAfter = await checkRateLimit(
-		(fn, args) => supabase.rpc(fn, args),
-		isImage ? "image" : "list",
-		clientIp(req.headers),
-		secret
-	);
+	const ip = clientIp(req.headers);
+	const scope = isImage ? "image" : "list";
+	if (!ip) console.warn("Guest view missing client address", scope);
+	const retryAfter = await checkRateLimit((fn, args) => supabase.rpc(fn, args), scope, ip, secret);
+	if (retryAfter === null) {
+		console.error("Guest view rate limiter unavailable", scope);
+		return json({ error: "temporarily_unavailable" }, 503, origin, { "Retry-After": "60" });
+	}
 	if (retryAfter > 0) {
 		return json({ error: "rate_limited" }, 429, origin, { "Retry-After": String(retryAfter) });
 	}
