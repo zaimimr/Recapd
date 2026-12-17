@@ -1041,12 +1041,13 @@ export function useVideoPlaybackUri(media: VideoPlaybackSource | null | undefine
 }
 
 export async function downloadPhoto(storagePath: string, fileName: string): Promise<string> {
+	const localUri = `${cacheDirectory}${fileName}`;
 	let downloadResult: Awaited<ReturnType<typeof downloadAsync>>;
 	try {
 		const url = await resolveStorageUrl(storagePath);
-		const localUri = `${cacheDirectory}${fileName}`;
 		downloadResult = await downloadAsync(url, localUri);
 	} catch (error) {
+		await deleteCachedDownload(localUri);
 		const reason = classifyDownloadError(error);
 		if (reason !== "out_of_space") {
 			logger.error("Download error", error, { storagePath });
@@ -1058,6 +1059,7 @@ export async function downloadPhoto(storagePath: string, fileName: string): Prom
 		return downloadResult.uri;
 	}
 
+	await deleteCachedDownload(localUri);
 	logger.error("Download error", new Error(`status ${downloadResult.status}`), { storagePath });
 	throw new DownloadError("server");
 }

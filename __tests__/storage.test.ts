@@ -497,6 +497,55 @@ describe("storage", () => {
 				reason: "out_of_space",
 			});
 		});
+
+		describe("staging cleanup", () => {
+			beforeEach(() => {
+				mockedDeleteAsync.mockResolvedValue(undefined as any);
+			});
+
+			it("removes the staged file after a non-200 response", async () => {
+				mockedDownloadAsync.mockResolvedValue({
+					status: 404,
+					uri: "file:///cache/photo.jpg",
+					headers: {},
+					mimeType: null,
+					md5: undefined,
+				});
+
+				await expect(downloadPhoto("some/path.jpg", "photo.jpg")).rejects.toMatchObject({
+					reason: "server",
+				});
+				expect(mockedDeleteAsync).toHaveBeenCalledWith("file:///cache/photo.jpg", {
+					idempotent: true,
+				});
+			});
+
+			it("removes the partial file and keeps the reason when the transfer fails", async () => {
+				mockedDownloadAsync.mockRejectedValue(new Error("ENOSPC: no space left on device"));
+				mockedDeleteAsync.mockRejectedValue(new Error("cleanup failed"));
+
+				await expect(downloadPhoto("some/path.jpg", "photo.jpg")).rejects.toMatchObject({
+					reason: "out_of_space",
+				});
+				expect(mockedDeleteAsync).toHaveBeenCalledWith("file:///cache/photo.jpg", {
+					idempotent: true,
+				});
+			});
+
+			it("keeps the staged file after a successful download", async () => {
+				mockedDownloadAsync.mockResolvedValue({
+					status: 200,
+					uri: "file:///cache/photo.jpg",
+					headers: {},
+					mimeType: null,
+					md5: undefined,
+				});
+
+				await downloadPhoto("some/path.jpg", "photo.jpg");
+
+				expect(mockedDeleteAsync).not.toHaveBeenCalled();
+			});
+		});
 	});
 
 	describe("deleteCachedDownload", () => {
