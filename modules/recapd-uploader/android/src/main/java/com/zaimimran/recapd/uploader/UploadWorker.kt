@@ -328,8 +328,7 @@ class UploadWorker(
       if (resp.code == 404) return false
       if (resp.code == 400 && resp.peekBody(4096).string().contains("404")) return false
       if (!resp.isSuccessful) throw UploadHttpError(resp.code)
-      val info = org.json.JSONObject(resp.body?.string() ?: "{}")
-      require(info.getJSONObject("metadata").getLong("size") == size)
+      require(storedObjectSize(resp.body?.string().orEmpty()) == size)
       return true
     }
   }
@@ -341,6 +340,12 @@ class UploadWorker(
 }
 
 class UploadHttpError(val code: Int) : Exception()
+
+fun storedObjectSize(body: String): Long? {
+  val info = runCatching { org.json.JSONObject(body) }.getOrNull() ?: return null
+  val holder = if (info.has("size")) info else info.optJSONObject("metadata") ?: return null
+  return if (holder.has("size")) holder.optLong("size", -1).takeIf { it >= 0 } else null
+}
 
 fun shouldRetry(error: Exception, attempts: Int): Boolean = attempts < 4 && when (error) {
   is UploadHttpError -> error.code in listOf(408, 409, 429) || error.code in 500..599

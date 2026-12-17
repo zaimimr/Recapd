@@ -99,4 +99,12 @@ class UploadRecoveryTest {
       }
     }
   }
+
+  @Test fun storedSizeFromStorageInfo() {
+    assertEquals(4321L, storedObjectSize("""{"id":"a","name":"x.jpg","size":4321,"content_type":"image/jpeg"}"""))
+    assertEquals(4321L, storedObjectSize("""{"name":"x.jpg","size":4321,"metadata":{"k":"v"}}"""))
+    assertEquals(77L, storedObjectSize("""{"name":"x.jpg","metadata":{"size":77}}"""))
+    assertNull(storedObjectSize("""{"name":"x.jpg"}"""))
+    assertNull(storedObjectSize("not json"))
+  }
 }
