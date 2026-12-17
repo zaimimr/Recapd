@@ -104,6 +104,7 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
   func cancel(uploadId: String) {
     queueLock.lock()
     queue.removeAll { $0.uploadId == uploadId }
+    resumeInProgress.remove(uploadId)
     persistLocked()
     queueLock.unlock()
     session.getAllTasks { tasks in
@@ -215,10 +216,13 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     }
   }
 
-  private func clearResumeFlag(_ uploadId: String) {
+  private func countTransferRetry(_ uploadId: String) {
     queueLock.lock()
-    resumeInProgress.remove(uploadId)
-    queueLock.unlock()
+    defer { queueLock.unlock() }
+    if let idx = queue.firstIndex(where: { $0.uploadId == uploadId }) {
+      queue[idx].attemptCount += 1
+      persistLocked()
+    }
   }
 
   // MARK: - Staging (PHAsset / file -> disk). Foreground / wake-window only.
@@ -468,13 +472,14 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     setPhase(job.uploadId, .uploading)
     let stagedURL = URL(fileURLWithPath: stagedPath)
     let bodyFile: URL
-    if job.offset > 0 {
-      // Resume: PATCH only the remaining bytes from a temp slice.
-      guard let slice = makeSlice(of: stagedURL, from: job.offset, uploadId: job.uploadId) else {
-        finishFailure(uploadId: job.uploadId, error: UploaderError.tus("could not slice for resume"))
+    if job.offset > 0 || job.totalBytes > TusTransfer.chunkBytes {
+      bodyFile = sliceURL(job.uploadId)
+      do {
+        try TusTransfer.writeChunk(from: stagedURL, to: bodyFile, offset: job.offset, total: job.totalBytes)
+      } catch {
+        finishFailure(uploadId: job.uploadId, error: error)
         return
       }
-      bodyFile = slice
     } else {
       bodyFile = stagedURL
     }
@@ -543,16 +548,23 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     let parts = desc.components(separatedBy: "|")
     guard parts.count == 2, let phase = UploadPhase(rawValue: parts[1]) else { return }
     let uploadId = parts[0]
-    clearResumeFlag(uploadId)
+    if phase == .uploading { cleanupSlice(uploadId) }
 
     queueLock.lock()
     guard let job = queue.first(where: { $0.uploadId == uploadId }) else {
       queueLock.unlock()
       return
     }
+    resumeInProgress.insert(uploadId)
     queueLock.unlock()
 
     if let error = error {
+      if (phase == .checking || phase == .uploading),
+         let networkError = error as? URLError,
+         [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost].contains(networkError.code) {
+        handleTransfer(job, phase: phase, status: 503, header: nil)
+        return
+      }
       finishFailure(uploadId: uploadId, error: error)
       return
     }
@@ -590,34 +602,8 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
       setTusUrl(uploadId, tusUrl)
       if let updated = jobById(uploadId) { startPatch(updated) }
 
-    case .checking:
-      if http.statusCode == 404 {
-        // tus upload expired -> recreate from scratch.
-        setTusUrl(uploadId, nil)
-        setOffset(uploadId, 0)
-        if let updated = jobById(uploadId) { startCreate(updated) }
-        return
-      }
-      let offset = Int64(http.value(forHTTPHeaderField: "Upload-Offset") ?? "") ?? 0
-      setOffset(uploadId, offset)
-      if let updated = jobById(uploadId) {
-        if offset >= updated.totalBytes { startVerify(updated) } else { startPatch(updated) }
-      }
-
-    case .uploading:
-      cleanupSlice(uploadId)
-      guard (200..<300).contains(http.statusCode) else {
-        // Re-check offset and resume rather than failing outright.
-        if let updated = jobById(uploadId) { startHead(updated) }
-        return
-      }
-      let newOffset = Int64(http.value(forHTTPHeaderField: "Upload-Offset") ?? "")
-        ?? (jobById(uploadId)?.totalBytes ?? 0)
-      setOffset(uploadId, newOffset)
-      if let updated = jobById(uploadId) {
-        emitProgress(uploadId: uploadId, bytes: newOffset, total: updated.totalBytes)
-        if newOffset >= updated.totalBytes { startVerify(updated) } else { startPatch(updated) }
-      }
+    case .checking, .uploading:
+      handleTransfer(job, phase: phase, status: http.statusCode, header: http.value(forHTTPHeaderField: "Upload-Offset"))
 
     case .verifying:
       guard (200..<300).contains(http.statusCode) else {
@@ -713,11 +699,35 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     return queue.first(where: { $0.uploadId == uploadId })
   }
 
+  private func handleTransfer(_ job: UploadJob, phase: UploadPhase, status: Int, header: String?) {
+    let id = job.uploadId
+    switch TusTransfer.next(status: status, header: header, head: phase == .checking,
+                            offset: job.offset, total: job.totalBytes, retries: job.attemptCount) {
+    case .fail:
+      finishFailure(uploadId: id, error: UploaderError.tus("\(phase.rawValue) status \(status) or invalid offset"))
+    case .retry(let delay):
+      countTransferRetry(id)
+      DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + .seconds(delay)) { [weak self] in
+        guard let self, let current = self.jobById(id), current.phase == phase else { return }
+        self.startHead(current)
+      }
+    case .recreate:
+      countTransferRetry(id)
+      setTusUrl(id, nil)
+      setOffset(id, 0)
+      if let updated = jobById(id) { startCreate(updated) }
+    case .advance(let offset):
+      setOffset(id, offset)
+      guard let updated = jobById(id) else { return }
+      emitProgress(uploadId: id, bytes: offset, total: updated.totalBytes)
+      if offset == updated.totalBytes { startVerify(updated) } else { startPatch(updated) }
+    }
+  }
+
   private func setPhase(_ uploadId: String, _ phase: UploadPhase) {
     queueLock.lock()
     if let idx = queue.firstIndex(where: { $0.uploadId == uploadId }) {
       queue[idx].phase = phase
-      if phase == .uploading { queue[idx].attemptCount += 1 }
       persistLocked()
     }
     queueLock.unlock()
@@ -884,23 +894,12 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     return url
   }
 
-  private func makeSlice(of file: URL, from offset: Int64, uploadId: String) -> URL? {
-    do {
-      let handle = try FileHandle(forReadingFrom: file)
-      defer { try? handle.close() }
-      try handle.seek(toOffset: UInt64(offset))
-      let data = try handle.readToEnd() ?? Data()
-      let slice = FileManager.default.temporaryDirectory.appendingPathComponent("\(uploadId)-resume.bin")
-      try data.write(to: slice, options: .atomic)
-      return slice
-    } catch {
-      return nil
-    }
+  private func sliceURL(_ uploadId: String) -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("\(uploadId)-resume.bin")
   }
 
   private func cleanupSlice(_ uploadId: String) {
-    let slice = FileManager.default.temporaryDirectory.appendingPathComponent("\(uploadId)-resume.bin")
-    try? FileManager.default.removeItem(at: slice)
+    try? FileManager.default.removeItem(at: sliceURL(uploadId))
   }
 
   private func mediaItemBodyFile(_ job: UploadJob) -> URL? {
