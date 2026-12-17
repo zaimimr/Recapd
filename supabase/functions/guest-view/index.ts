@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { validMediaPaths } from "../_shared/mediaPath.ts";
+import { imageSources } from "./imageSources.ts";
 import { checkRateLimit, clientIp } from "./rateLimit.ts";
 import { type ImageKind, imageTokenExpiry, signImageToken, verifyImageToken } from "./token.ts";
 
@@ -104,18 +105,15 @@ async function serveImage(
 		return json({ error: "not_found" }, 404, origin);
 	}
 	const transformable = item.media_type === "photo" && !isHeic(item.storage_path);
-	if (claims.k === "s" ? !item.thumbnail_path : !transformable) {
-		return json({ error: "not_found" }, 404, origin);
-	}
 	let data: Blob | null = null;
-	if (claims.k !== "s") {
-		const transform = claims.k === "d" ? DISPLAY_TRANSFORM : THUMB_TRANSFORM;
-		({ data } = await supabase.storage
-			.from("event-photos")
-			.download(item.storage_path, { transform }));
-	}
-	if (!data && item.thumbnail_path) {
-		({ data } = await supabase.storage.from("thumbnails").download(item.thumbnail_path));
+	for (const source of imageSources(claims.k, Boolean(item.thumbnail_path), transformable)) {
+		({ data } =
+			source === "stored"
+				? await supabase.storage.from("thumbnails").download(item.thumbnail_path)
+				: await supabase.storage.from("event-photos").download(item.storage_path, {
+						transform: source === "display" ? DISPLAY_TRANSFORM : THUMB_TRANSFORM,
+					}));
+		if (data) break;
 	}
 	if (!data) return json({ error: "not_found" }, 404, origin);
 	return new Response(data, {

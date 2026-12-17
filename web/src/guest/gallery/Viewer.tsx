@@ -14,6 +14,10 @@ export async function reloadedUrl<T>(
 	return url === failedUrl ? null : url;
 }
 
+export function isBroken(brokenUrl: string | null, url: string | null): boolean {
+	return brokenUrl !== null && brokenUrl === url;
+}
+
 type ViewerProps<T extends ViewerItem> = {
 	items: T[];
 	index: number;
@@ -37,7 +41,7 @@ function useFullUrl<T extends ViewerItem>(item: T, loadFull: LoadFull<T>) {
 		url: null,
 		failed: false,
 	});
-	const [broken, setBroken] = useState(false);
+	const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
 	const reloaded = useRef(false);
 	useEffect(() => {
 		let cancelled = false;
@@ -55,20 +59,21 @@ function useFullUrl<T extends ViewerItem>(item: T, loadFull: LoadFull<T>) {
 	const current = state.source.id === item.id ? state : { url: null, failed: false };
 	const onError = () => {
 		const failedUrl = current.url;
-		if (reloaded.current || !failedUrl) {
-			setBroken(true);
+		if (!failedUrl) return;
+		if (reloaded.current) {
+			setBrokenUrl(failedUrl);
 			return;
 		}
 		reloaded.current = true;
 		void reloadedUrl(item, failedUrl, loadFull).then((url) => {
 			if (url) setState({ source: item, url, failed: false });
-			else setBroken(true);
+			else setBrokenUrl(failedUrl);
 		});
 	};
 	const onLoaded = () => {
 		reloaded.current = false;
 	};
-	return { ...current, broken, onError, onLoaded };
+	return { ...current, broken: isBroken(brokenUrl, current.url), onError, onLoaded };
 }
 
 function PosterStage({ thumbUrl, notice }: { thumbUrl: string | undefined; notice: string }) {

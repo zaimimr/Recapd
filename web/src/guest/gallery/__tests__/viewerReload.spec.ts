@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { reloadedUrl } from "../Viewer";
+import { isBroken, reloadedUrl } from "../Viewer";
 
 const item = { id: "a" };
 
@@ -22,5 +22,20 @@ describe("reloadedUrl", () => {
 			throw new Error("offline");
 		});
 		expect(await reloadedUrl(item, "https://o/a?token=old", loadFull)).toBeNull();
+	});
+});
+
+describe("isBroken", () => {
+	it("marks the url that failed for good", () => {
+		expect(isBroken("https://o/a?token=old", "https://o/a?token=old")).toBe(true);
+	});
+
+	it("clears once a later sign returns a different url", () => {
+		expect(isBroken("https://o/a?token=old", "https://o/a?token=new")).toBe(false);
+	});
+
+	it("is not broken before any failure", () => {
+		expect(isBroken(null, "https://o/a?token=old")).toBe(false);
+		expect(isBroken(null, null)).toBe(false);
 	});
 });
