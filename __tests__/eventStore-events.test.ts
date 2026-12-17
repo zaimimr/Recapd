@@ -392,15 +392,14 @@ describe("guest joins an event", () => {
 			return buildChain();
 		});
 
-		const result = await useEventStore.getState().joinEvent("event-1", "guest-1");
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-1", "ABC123");
 
 		expect(result).toBe(true);
-		expect(insertChain.insert).toHaveBeenCalledWith(
-			expect.objectContaining({
-				user_id: "guest-1",
-				role: "guest",
-			})
-		);
+		expect(insertChain.insert).not.toHaveBeenCalled();
+		expect(supabase.rpc).toHaveBeenCalledWith("join_event_with_code", {
+			p_code: "ABC123",
+			p_nickname: null,
+		});
 	});
 
 	test("silently succeeds if the user already joined", async () => {
@@ -408,7 +407,7 @@ describe("guest joins an event", () => {
 
 		supabase.from.mockReturnValue(existingCheck);
 
-		const result = await useEventStore.getState().joinEvent("event-1", "guest-1");
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-1", "ABC123");
 
 		expect(result).toBe(true);
 	});
@@ -441,13 +440,27 @@ describe("guest joins an event", () => {
 			return buildChain();
 		});
 
-		await useEventStore.getState().joinEvent("event-1", "guest-1", "Bobby");
+		await useEventStore.getState().joinEvent("event-1", "guest-1", "ABC123", "Bobby");
 
-		expect(insertChain.insert).toHaveBeenCalledWith(expect.objectContaining({ nickname: "Bobby" }));
+		expect(insertChain.insert).not.toHaveBeenCalled();
+		expect(supabase.rpc).toHaveBeenCalledWith("join_event_with_code", {
+			p_code: "ABC123",
+			p_nickname: "Bobby",
+		});
 	});
 });
 
 describe("free tier participant limit (12 people)", () => {
+	test("reports a full album when the server refuses admission", async () => {
+		supabase.from.mockReturnValue(buildChain({ data: null, error: { code: "PGRST116" } }));
+		supabase.rpc.mockResolvedValue({ data: null, error: { code: "42501", message: "event_full" } });
+
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-13", "ABC123");
+
+		expect(result).toBe(false);
+		expect(useEventStore.getState().error).toBe("Event is full");
+	});
+
 	test("blocks joining when the event already has 12 participants", async () => {
 		const existingCheck = buildChain({ data: null, error: { code: "PGRST116" } });
 		const countCheck = buildChain({ data: null, error: null, count: 12 });
@@ -472,7 +485,7 @@ describe("free tier participant limit (12 people)", () => {
 			return buildChain();
 		});
 
-		const result = await useEventStore.getState().joinEvent("event-1", "guest-new");
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-new", "ABC123");
 
 		expect(result).toBe(false);
 		expect(useEventStore.getState().error).toBe("Event is full");
@@ -506,7 +519,7 @@ describe("free tier participant limit (12 people)", () => {
 			return buildChain();
 		});
 
-		const result = await useEventStore.getState().joinEvent("event-1", "guest-new");
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-new", "ABC123");
 
 		expect(result).toBe(true);
 	});
@@ -539,15 +552,14 @@ describe("free tier participant limit (12 people)", () => {
 			return buildChain();
 		});
 
-		const result = await useEventStore.getState().joinEvent("event-1", "guest-12");
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-12", "ABC123");
 
 		expect(result).toBe(true);
-		expect(insertChain.insert).toHaveBeenCalledWith(
-			expect.objectContaining({
-				user_id: "guest-12",
-				role: "guest",
-			})
-		);
+		expect(insertChain.insert).not.toHaveBeenCalled();
+		expect(supabase.rpc).toHaveBeenCalledWith("join_event_with_code", {
+			p_code: "ABC123",
+			p_nickname: null,
+		});
 	});
 });
 

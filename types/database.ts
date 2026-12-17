@@ -432,6 +432,13 @@ export interface Database {
 					video_count: number;
 				}[];
 			};
+			join_event_with_code: {
+				Args: {
+					p_code: string;
+					p_nickname: string | null;
+				};
+				Returns: string;
+			};
 			create_event_with_host: {
 				Args: {
 					p_event: Record<string, unknown>;

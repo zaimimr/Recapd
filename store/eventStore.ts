@@ -23,7 +23,6 @@ import type {
 	Event,
 	EventInsert,
 	EventParticipant,
-	EventParticipantInsert,
 	EventPreviewResult,
 	EventUpdate,
 	MediaItemWithUser,
@@ -360,7 +359,12 @@ interface EventState {
 		userId: string
 	) => Promise<Event | null>;
 	updateEvent: (eventId: string, updates: Partial<EventUpdate>) => Promise<boolean>;
-	joinEvent: (eventId: string, userId: string, nickname?: string) => Promise<boolean>;
+	joinEvent: (
+		eventId: string,
+		userId: string,
+		joinCode: string,
+		nickname?: string
+	) => Promise<boolean>;
 	fetchMediaItems: (eventId: string) => Promise<void>;
 	subscribeToMediaItems: (eventId: string) => () => void;
 	subscribeToParticipants: (eventId: string) => () => void;
@@ -721,7 +725,7 @@ export const useEventStore = create<EventState>((set, get) => {
 			}
 		},
 
-		joinEvent: async (eventId: string, userId: string, nickname?: string) => {
+		joinEvent: async (eventId: string, userId: string, joinCode: string, nickname?: string) => {
 			try {
 				set({ isLoading: true, error: null });
 
@@ -773,14 +777,10 @@ export const useEventStore = create<EventState>((set, get) => {
 					}
 				}
 
-				const participantData: EventParticipantInsert = {
-					event_id: eventId,
-					user_id: userId,
-					role: "guest",
-					nickname,
-				};
-
-				const { error } = await supabase.from("event_participants").insert(participantData);
+				const { error } = await supabase.rpc("join_event_with_code", {
+					p_code: joinCode,
+					p_nickname: nickname ?? null,
+				});
 
 				if (error) {
 					if (

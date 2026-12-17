@@ -97,7 +97,7 @@ export default function JoinByCodeScreen() {
 			}
 		}
 
-		const success = await joinEvent(eventPreview.id, currentUser.id);
+		const success = await joinEvent(eventPreview.id, currentUser.id, eventPreview.join_code);
 
 		if (success) {
 			router.replace(`/event/${eventPreview.id}`);

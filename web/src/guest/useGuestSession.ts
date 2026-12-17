@@ -139,11 +139,9 @@ export function useGuestSession(code: string) {
 			const profileId = await ensureProfile(session.user.id, check.name);
 			if (ticket !== revision.current || (await currentSession())?.user.id !== session.user.id)
 				throw new Error("Session changed");
-			const { error } = await guestSupabase.from("event_participants").insert({
-				event_id: event.id,
-				user_id: profileId,
-				role: "guest",
-				nickname: null,
+			const { error } = await guestSupabase.rpc("join_event_with_code", {
+				p_code: event.join_code,
+				p_nickname: null,
 			});
 			if (ticket !== revision.current || (await currentSession())?.user.id !== session.user.id)
 				throw new Error("Session changed");
