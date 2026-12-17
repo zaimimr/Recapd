@@ -252,16 +252,16 @@ export async function getPhotosInTimeRange(
 	return getMediaInTimeRange(startTime, endTime, limit, false);
 }
 
-export async function saveToLibrary(uri: string): Promise<MediaLibrary.Asset | null> {
-	try {
-		const hasPermission = await requestMediaPermissions();
-		if (!hasPermission) return null;
+export async function saveToLibrary(uri: string): Promise<"saved" | "permission_denied"> {
+	const hasPermission = await requestMediaPermissions();
+	if (!hasPermission) return "permission_denied";
 
-		const asset = await MediaLibrary.createAssetAsync(uri);
-		return asset;
+	try {
+		await MediaLibrary.createAssetAsync(uri);
+		return "saved";
 	} catch (error) {
 		logger.error("Save to library error", error, { uri });
-		return null;
+		throw error;
 	}
 }
 

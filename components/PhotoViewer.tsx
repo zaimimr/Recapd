@@ -22,6 +22,7 @@ import Gradient from "@/components/ui/Gradient";
 import Icon from "@/components/ui/Icon";
 import { gradients, radius, space, theme, type } from "@/constants/theme";
 import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
+import { openSystemSettings } from "@/lib/permissions";
 import {
 	backfillVideoThumbnail,
 	classifyDownloadError,
@@ -422,8 +423,15 @@ export default function PhotoViewer({
 				return;
 			}
 
-			const saved = await saveMediaToCameraRoll(photo);
-			if (!saved) {
+			const outcome = await saveMediaToCameraRoll(photo);
+			if (outcome === "permission_denied") {
+				Alert.alert("Photo access needed", `Turn on photo access to save this ${mediaLabel}.`, [
+					{ text: "Not now", style: "cancel" },
+					{ text: "Open Settings", onPress: openSystemSettings },
+				]);
+				return;
+			}
+			if (outcome === "import_failed") {
 				Alert.alert("Couldn't Save", `We couldn't save this ${mediaLabel} to your camera roll.`);
 				return;
 			}

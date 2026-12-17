@@ -31,11 +31,13 @@ import {
 	getPhotosInTimeRange,
 	PRO_MAX_VIDEO_DURATION_MS,
 	pickMediaFromLibrary,
+	saveToLibrary,
 } from "@/lib/mediaLibrary";
 
 const mockRequestPermissions = MediaLibrary.requestPermissionsAsync as jest.Mock;
 const mockGetAssets = MediaLibrary.getAssetsAsync as jest.Mock;
 const mockGetAssetInfo = MediaLibrary.getAssetInfoAsync as jest.Mock;
+const mockCreateAsset = MediaLibrary.createAssetAsync as jest.Mock;
 const mockLaunchImageLibrary = ImagePicker.launchImageLibraryAsync as jest.Mock;
 const mockLaunchCamera = ImagePicker.launchCameraAsync as jest.Mock;
 
@@ -688,5 +690,33 @@ describe("captureWithCamera", () => {
 		const failed = await captureWithCamera();
 		expect(failed.media).toEqual([]);
 		expect(failed.error).toBeDefined();
+	});
+});
+
+describe("saveToLibrary", () => {
+	beforeEach(() => {
+		jest.clearAllMocks();
+	});
+
+	it("reports a permission denial without attempting the import", async () => {
+		mockRequestPermissions.mockResolvedValue({ status: "denied" });
+
+		await expect(saveToLibrary("file:///cache/a.jpg")).resolves.toBe("permission_denied");
+		expect(mockCreateAsset).not.toHaveBeenCalled();
+	});
+
+	it("reports saved once the asset is created", async () => {
+		grantPermissions();
+		mockCreateAsset.mockResolvedValue({ id: "asset-1" });
+
+		await expect(saveToLibrary("file:///cache/a.jpg")).resolves.toBe("saved");
+		expect(mockCreateAsset).toHaveBeenCalledWith("file:///cache/a.jpg");
+	});
+
+	it("surfaces the import error instead of hiding it", async () => {
+		grantPermissions();
+		mockCreateAsset.mockRejectedValue(new Error("This file type is not supported yet"));
+
+		await expect(saveToLibrary("file:///cache/a.xyz")).rejects.toThrow("not supported");
 	});
 });

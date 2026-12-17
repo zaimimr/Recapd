@@ -42,7 +42,7 @@ import {
 } from "@/lib/eventDeletion";
 import { getEventStatus } from "@/lib/eventStatus";
 import { logger } from "@/lib/logger";
-import { captureWithCamera } from "@/lib/mediaLibrary";
+import { captureWithCamera, requestMediaPermissions } from "@/lib/mediaLibrary";
 import { markNotificationPromptSeen, shouldShowNotificationPrompt } from "@/lib/notificationPrompt";
 import { registerForPushNotifications, savePushToken } from "@/lib/notifications";
 import { openSystemSettings, requestCameraAccess } from "@/lib/permissions";
@@ -452,6 +452,13 @@ export default function EventScreen() {
 		}
 	}
 
+	function showSavePermissionAlert() {
+		Alert.alert("Photo access needed", "Turn on photo access to save to your camera roll.", [
+			{ text: "Not now", style: "cancel" },
+			{ text: "Open Settings", onPress: openSystemSettings },
+		]);
+	}
+
 	async function saveAllToCameraRoll() {
 		// Only download media from other users (not my own uploads)
 		const othersMedia = mediaItems.filter((p) => p.uploaded_by_user_id !== user?.id);
@@ -487,20 +494,30 @@ export default function EventScreen() {
 			}
 		}
 
+		if (!(await requestMediaPermissions())) {
+			showSavePermissionAlert();
+			return;
+		}
+
 		setDownloadProgress({ current: 0, total: mediaToDownload.length });
 
 		let successCount = 0;
 		let failureCount = 0;
 		const failureReasons = new Set<DownloadFailureReason>();
 		let outOfSpace = false;
+		let permissionDenied = false;
 
 		for (let i = 0; i < mediaToDownload.length; i++) {
 			const media = mediaToDownload[i];
 			setDownloadProgress({ current: i + 1, total: mediaToDownload.length });
 
 			try {
-				const saved = await saveMediaToCameraRoll(media);
-				if (saved) {
+				const outcome = await saveMediaToCameraRoll(media);
+				if (outcome === "permission_denied") {
+					permissionDenied = true;
+					break;
+				}
+				if (outcome === "saved") {
 					successCount++;
 				} else {
 					failureCount++;
@@ -519,6 +536,11 @@ export default function EventScreen() {
 					mediaId: media.id,
 				});
 			}
+		}
+
+		if (permissionDenied) {
+			showSavePermissionAlert();
+			return;
 		}
 
 		const remaining = mediaToDownload.length - successCount;

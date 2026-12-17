@@ -6,6 +6,15 @@ jest.mock("@/lib/storage", () => ({
 	deleteCachedDownload: jest.fn(),
 	markPhotoDownloaded: jest.fn(),
 	getDownloadFileName: (id: string) => `recapd_${id}.jpg`,
+	classifyDownloadError: (error: Error) =>
+		error.message.includes("ENOSPC") ? "out_of_space" : "unknown",
+	DownloadError: class extends Error {
+		reason: string;
+		constructor(reason: string) {
+			super(reason);
+			this.reason = reason;
+		}
+	},
 }));
 
 import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
@@ -28,7 +37,7 @@ describe("saveMediaToCameraRoll", () => {
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			return `file:///cache/${fileName}`;
 		});
-		mockSaveToLibrary.mockResolvedValue({ id: "asset" });
+		mockSaveToLibrary.mockResolvedValue("saved");
 		mockDeleteCachedDownload.mockResolvedValue(undefined);
 		mockMarkPhotoDownloaded.mockResolvedValue(undefined);
 	});
@@ -39,7 +48,7 @@ describe("saveMediaToCameraRoll", () => {
 			saveMediaToCameraRoll(media("m1")),
 		]);
 
-		expect(results).toEqual([true, true]);
+		expect(results).toEqual(["saved", "saved"]);
 		expect(mockDownloadPhoto).toHaveBeenCalledTimes(1);
 		expect(mockSaveToLibrary).toHaveBeenCalledTimes(1);
 		expect(mockMarkPhotoDownloaded).toHaveBeenCalledTimes(1);
@@ -61,10 +70,27 @@ describe("saveMediaToCameraRoll", () => {
 	});
 
 	it("reports a failed import without recording it and still cleans up", async () => {
-		mockSaveToLibrary.mockResolvedValue(null);
+		mockSaveToLibrary.mockRejectedValue(new Error("This file type is not supported yet"));
 
-		await expect(saveMediaToCameraRoll(media("m1"))).resolves.toBe(false);
+		await expect(saveMediaToCameraRoll(media("m1"))).resolves.toBe("import_failed");
 		expect(mockMarkPhotoDownloaded).not.toHaveBeenCalled();
+		expect(mockDeleteCachedDownload).toHaveBeenCalledWith("file:///cache/recapd_m1.jpg");
+	});
+
+	it("reports a permission denial as its own outcome without recording it", async () => {
+		mockSaveToLibrary.mockResolvedValue("permission_denied");
+
+		await expect(saveMediaToCameraRoll(media("m1"))).resolves.toBe("permission_denied");
+		expect(mockMarkPhotoDownloaded).not.toHaveBeenCalled();
+		expect(mockDeleteCachedDownload).toHaveBeenCalledWith("file:///cache/recapd_m1.jpg");
+	});
+
+	it("raises a storage full error when the import runs out of space", async () => {
+		mockSaveToLibrary.mockRejectedValue(new Error("ENOSPC: no space left on device"));
+
+		await expect(saveMediaToCameraRoll(media("m1"))).rejects.toMatchObject({
+			reason: "out_of_space",
+		});
 		expect(mockDeleteCachedDownload).toHaveBeenCalledWith("file:///cache/recapd_m1.jpg");
 	});
 
@@ -72,6 +98,6 @@ describe("saveMediaToCameraRoll", () => {
 		mockDownloadPhoto.mockRejectedValueOnce(new Error("Network request failed"));
 
 		await expect(saveMediaToCameraRoll(media("m1"))).rejects.toThrow("Network request failed");
-		await expect(saveMediaToCameraRoll(media("m1"))).resolves.toBe(true);
+		await expect(saveMediaToCameraRoll(media("m1"))).resolves.toBe("saved");
 	});
 });
