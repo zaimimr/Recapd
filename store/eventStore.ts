@@ -319,6 +319,7 @@ async function loadPendingUploads(owner: string): Promise<PendingUpload[]> {
 }
 
 export const EVENT_NOT_FOUND_ERROR = "Event not found";
+export const EVENT_FULL_ERROR = "Event is full";
 
 export interface ParticipantWithUser extends EventParticipant {
 	user?: { display_name: string } | null;
@@ -773,7 +774,7 @@ export const useEventStore = create<EventState>((set, get) => {
 						);
 
 						if ((currentCount || 0) >= participantLimit) {
-							set({ error: "Event is full", isLoading: false });
+							set({ error: EVENT_FULL_ERROR, isLoading: false });
 							return false;
 						}
 					}
@@ -789,7 +790,7 @@ export const useEventStore = create<EventState>((set, get) => {
 						error.code === "42501" ||
 						error.message?.toLowerCase().includes("row-level security")
 					) {
-						set({ error: "Event is full", isLoading: false });
+						set({ error: EVENT_FULL_ERROR, isLoading: false });
 						return false;
 					}
 					throw error;

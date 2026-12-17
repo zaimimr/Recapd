@@ -11,39 +11,26 @@ import {
 	TextInput,
 	View,
 } from "react-native";
+import JoinAlbumPreview from "@/components/JoinAlbumPreview";
 import {
 	Button,
 	Card,
-	Eyebrow,
-	Field,
 	IconButton,
 	NavBar,
-	Pill,
 	Screen,
 	ScreenScroll,
 	SectionHeader,
 } from "@/components/ui";
-import Icon from "@/components/ui/Icon";
 import { radius, space, theme, type } from "@/constants/theme";
-import { SUBSCRIPTIONS_ENABLED } from "@/lib/billing/config";
-import { formatLocalizedDate, formatLocalizedTimeRange } from "@/lib/utils";
-import { useAuthStore } from "@/store/authStore";
 import { type EventWithParticipants, useEventStore } from "@/store/eventStore";
-import { useSubscriptionPlans } from "@/store/subscriptionStore";
-import { getParticipantLimit } from "@/types/subscription";
 
 export default function JoinEventScreen() {
 	const router = useRouter();
-	const user = useAuthStore((state) => state.user);
-	const createUser = useAuthStore((state) => state.createUser);
-	const authLoading = useAuthStore((state) => state.isLoading);
-	const { fetchEventByCode, joinEvent, isLoading, error, clearError } = useEventStore();
+	const { fetchEventByCode, isLoading, error, clearError } = useEventStore();
 
 	const [code, setCode] = useState("");
 	const [eventPreview, setEventPreview] = useState<EventWithParticipants | null>(null);
 	const [step, setStep] = useState<"code" | "preview">("code");
-	const [displayName, setDisplayName] = useState("");
-	const [nameError, setNameError] = useState("");
 	const [scannerVisible, setScannerVisible] = useState(false);
 	const [permission, requestPermission] = useCameraPermissions();
 	const hasScanned = useRef(false);
@@ -65,47 +52,9 @@ export default function JoinEventScreen() {
 		}
 	}
 
-	async function handleJoin() {
-		if (!eventPreview) return;
-
-		let currentUser = user;
-
-		if (!currentUser) {
-			const trimmedName = displayName.trim();
-
-			if (trimmedName.length < 2) {
-				setNameError("Name must be at least 2 characters");
-				return;
-			}
-
-			if (trimmedName.length > 30) {
-				setNameError("Name must be 30 characters or less");
-				return;
-			}
-
-			setNameError("");
-			currentUser = await createUser(trimmedName);
-
-			if (!currentUser) {
-				Alert.alert("Error", "Failed to create profile. Please try again.");
-				return;
-			}
-		}
-
-		const success = await joinEvent(eventPreview.id, currentUser.id, eventPreview.join_code);
-
-		if (success) {
-			router.replace(`/event/${eventPreview.id}?justJoined=true`);
-		} else {
-			Alert.alert("Error", "Failed to join event. Please try again.");
-		}
-	}
-
 	function handleBack() {
 		setStep("code");
 		setEventPreview(null);
-		setDisplayName("");
-		setNameError("");
 		clearError();
 	}
 
@@ -167,15 +116,6 @@ export default function JoinEventScreen() {
 		}
 	}
 
-	const plans = useSubscriptionPlans();
-	const isJoining = isLoading || authLoading;
-	const canJoin = user || displayName.trim().length >= 2;
-	const participantLimit = getParticipantLimit(eventPreview?.hostIsPro, plans);
-	const isEventFull =
-		SUBSCRIPTIONS_ENABLED &&
-		participantLimit !== Number.POSITIVE_INFINITY &&
-		(eventPreview?.participant_count || 0) >= participantLimit;
-
 	if (step === "preview" && eventPreview) {
 		return (
 			<Screen edges="both">
@@ -185,70 +125,7 @@ export default function JoinEventScreen() {
 					behavior={Platform.OS === "ios" ? "padding" : "height"}
 				>
 					<ScreenScroll contentContainerStyle={styles.content}>
-						<Card>
-							<Eyebrow>You're invited to</Eyebrow>
-							<Text style={styles.previewTitle}>{eventPreview.title}</Text>
-							<Text style={styles.previewMeta}>
-								{formatLocalizedDate(eventPreview.starts_at, {
-									weekday: "long",
-									month: "long",
-									day: "numeric",
-								})}
-								{"\n"}
-								{formatLocalizedTimeRange(eventPreview.starts_at, eventPreview.ends_at)}
-							</Text>
-							<View style={styles.previewPills}>
-								<Pill
-									label={`${eventPreview.participant_count || 0} ${
-										eventPreview.participant_count === 1 ? "guest" : "guests"
-									}`}
-									icon="users"
-								/>
-								{eventPreview.hostDisplayName ? (
-									<Pill label={`Hosted by ${eventPreview.hostDisplayName}`} />
-								) : null}
-							</View>
-						</Card>
-
-						{isEventFull ? (
-							<Card accent style={styles.fullCard}>
-								<View style={styles.fullRow}>
-									<Icon name="alert-circle" size={18} color={theme.danger} />
-									<Text style={styles.fullText}>
-										This album is at its {participantLimit}-guest limit. Ask the host to upgrade for
-										more spots.
-									</Text>
-								</View>
-							</Card>
-						) : null}
-
-						{!user && !isEventFull ? (
-							<Field
-								label="What should we call you?"
-								placeholder="Your first name"
-								value={displayName}
-								onChangeText={(text) => {
-									setDisplayName(text);
-									setNameError("");
-								}}
-								error={nameError || null}
-								hint="This is how you show up on the photos you add."
-								autoCapitalize="words"
-								autoCorrect={false}
-								maxLength={30}
-								returnKeyType="go"
-								onSubmitEditing={handleJoin}
-								accessibilityLabel="Your name"
-							/>
-						) : null}
-
-						<Button
-							label={isEventFull ? "Album is full" : "Join the album"}
-							icon={isEventFull ? undefined : "log-in"}
-							loading={isJoining}
-							disabled={!canJoin || isEventFull}
-							onPress={handleJoin}
-						/>
+						<JoinAlbumPreview event={eventPreview} />
 						<Button label="Use a different code" variant="ghost" size="md" onPress={handleBack} />
 					</ScreenScroll>
 				</KeyboardAvoidingView>
@@ -368,37 +245,6 @@ const styles = StyleSheet.create({
 		...type.body,
 		color: theme.textMuted,
 		marginTop: -space.sm,
-	},
-
-	previewTitle: {
-		...type.title,
-		color: theme.textPrimary,
-		marginTop: space.sm,
-	},
-	previewMeta: {
-		...type.body,
-		color: theme.textMuted,
-		marginTop: space.sm,
-		lineHeight: 22,
-	},
-	previewPills: {
-		flexDirection: "row",
-		flexWrap: "wrap",
-		gap: 6,
-		marginTop: space.lg,
-	},
-	fullCard: {
-		borderColor: theme.danger,
-	},
-	fullRow: {
-		flexDirection: "row",
-		gap: space.md,
-		alignItems: "flex-start",
-	},
-	fullText: {
-		...type.callout,
-		color: theme.textMuted,
-		flex: 1,
 	},
 
 	codeInput: {
