@@ -3,23 +3,20 @@
 ## Functions
 
 ### 1. `cleanup-orphaned-storage`
-Checks if storage bucket folders belong to existing events. Deletes orphaned folders that don't have a corresponding event.
+The weekly job scans event UUID folders in `event-photos` and `thumbnails`. It defaults to dry-run and reports candidate and deleted file counts. It checks the event ID before listing files and again before each batch of up to 100 files. Failed or missing counts block deletion.
 
-**What it does:**
-- Lists all folders in `event-photos` and `thumbnails` buckets
-- Compares folder names (event IDs) against the `events` table
-- Deletes all files in folders that don't belong to any event
+Keep `ORPHAN_CLEANUP_ENABLED` unset until candidate counts reconcile and recovery has been tested. Setting it to `true` enables deletion. Event checks and storage removal are separate operations. Pause deletion during restores that reuse event IDs.
 
 ### 2. `cleanup-expired-events`
 Processes events that have passed their `expires_at` date.
 
 **What it does:**
-- Finds all events where `expires_at < now()` and status is not 'expired'
+- Finds all events where `expires_at < now()`
 - Deletes all photos from `event-photos` bucket
 - Deletes all thumbnails from `thumbnails` bucket  
 - Deletes `media_items` records
 - Deletes `event_participants` records
-- Marks event status as 'expired' (preserves event record)
+- Deletes expired event records and skips orphan scanning
 
 ## Deployment
 
@@ -46,7 +43,7 @@ SELECT vault.create_secret('YOUR_ANON_JWT_KEY', 'anon_key');
 SELECT vault.create_secret('YOUR_RANDOM_CRON_SECRET', 'cron_secret');
 ```
 
-After that, apply [`supabase/migrations/20260327_rotate_cron_jobs_to_secret_header.sql`](../migrations/20260327_rotate_cron_jobs_to_secret_header.sql).
+After that, apply [`supabase/migrations/20260330_rotate_cron_jobs_to_secret_header.sql`](../migrations/20260330_rotate_cron_jobs_to_secret_header.sql).
 
 ## Manual Invocation
 

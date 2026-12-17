@@ -1,7 +1,3 @@
-// Supabase Edge Function: cleanup-orphaned-storage
-// Checks if storage bucket folders belong to existing events, deletes orphaned ones
-// Run via cron job or manually
-
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const jsonHeaders = {
@@ -31,127 +27,77 @@ Deno.serve(async (req) => {
 		});
 
 		const results = {
+			dryRun: Deno.env.get("ORPHAN_CLEANUP_ENABLED") !== "true",
 			checkedFolders: 0,
-			deletedFolders: [] as string[],
+			candidateFiles: 0,
 			deletedFiles: 0,
 			errors: [] as string[],
 		};
-
-		// Get all existing event IDs
-		const { data: events, error: eventsError } = await supabase.from("events").select("id");
-
-		if (eventsError) {
-			throw new Error(`Failed to fetch events: ${eventsError.message}`);
-		}
-
-		const existingEventIds = new Set(events?.map((e) => e.id) || []);
-		console.log(`Found ${existingEventIds.size} existing events`);
-
-		// List all folders in event-photos bucket
-		// Storage structure: event-photos/{eventId}/{filename}
-		const { data: folders, error: listError } = await supabase.storage
-			.from("event-photos")
-			.list("", {
-				limit: 1000,
-				offset: 0,
-			});
-
-		if (listError) {
-			throw new Error(`Failed to list storage folders: ${listError.message}`);
-		}
-
-		// Check each folder (eventId) against existing events
-		for (const folder of folders || []) {
-			// Skip if it's a file, not a folder (folders have no metadata)
-			if (folder.metadata) continue;
-
-			results.checkedFolders++;
-			const eventId = folder.name;
-
-			// If this folder doesn't correspond to an existing event, delete it
-			if (!existingEventIds.has(eventId)) {
-				console.log(`Orphaned folder found: ${eventId}`);
-
-				// List all files in the orphaned folder
-				const { data: files, error: filesError } = await supabase.storage
-					.from("event-photos")
-					.list(eventId, { limit: 1000 });
-
-				if (filesError) {
-					results.errors.push(`Failed to list files in ${eventId}: ${filesError.message}`);
-					continue;
-				}
-
-				// Delete all files in the folder
-				if (files && files.length > 0) {
-					const filePaths = files.map((f) => `${eventId}/${f.name}`);
-
-					const { error: deleteError } = await supabase.storage
-						.from("event-photos")
-						.remove(filePaths);
-
-					if (deleteError) {
-						results.errors.push(`Failed to delete files in ${eventId}: ${deleteError.message}`);
-					} else {
-						results.deletedFiles += filePaths.length;
-						results.deletedFolders.push(eventId);
-						console.log(`Deleted ${filePaths.length} files from orphaned folder: ${eventId}`);
-					}
-				} else {
-					results.deletedFolders.push(eventId);
-				}
+		const batchSize = 100;
+		const eventIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+		const isOrphan = async (eventId: string) => {
+			const { count, error } = await supabase
+				.from("events")
+				.select("id", { count: "exact", head: true })
+				.eq("id", eventId);
+			if (error || count == null) {
+				results.errors.push(`Cannot verify event ${eventId}`);
+				return false;
 			}
-		}
+			return count === 0;
+		};
 
-		// Also check thumbnails bucket
-		const { data: thumbFolders, error: thumbListError } = await supabase.storage
-			.from("thumbnails")
-			.list("", { limit: 1000, offset: 0 });
-
-		if (!thumbListError && thumbFolders) {
-			for (const folder of thumbFolders) {
-				if (folder.metadata) continue;
-
+		for (const bucket of ["event-photos", "thumbnails"]) {
+			const storage = supabase.storage.from(bucket);
+			const list = async (prefix: string) => {
+				const entries = [];
+				for (let offset = 0; ; offset += batchSize) {
+					const { data, error } = await storage.list(prefix, {
+						limit: batchSize,
+						offset,
+						sortBy: { column: "name", order: "asc" },
+					});
+					if (error || !data) throw new Error(`Cannot list ${bucket}/${prefix}`);
+					entries.push(...data);
+					if (data.length < batchSize) return entries;
+				}
+			};
+			const collect = async (prefix: string, paths: string[]): Promise<void> => {
+				for (const item of await list(prefix)) {
+					if (!item.name || item.name === "." || item.name === ".." || item.name.includes("/"))
+						continue;
+					const path = `${prefix}/${item.name}`;
+					if (item.id === null) await collect(path, paths);
+					else if (item.id) paths.push(path);
+				}
+			};
+			for (const folder of await list("")) {
 				const eventId = folder.name;
-
-				if (!existingEventIds.has(eventId)) {
-					const { data: files } = await supabase.storage
-						.from("thumbnails")
-						.list(eventId, { limit: 1000 });
-
-					if (files && files.length > 0) {
-						const filePaths = files.map((f) => `${eventId}/${f.name}`);
-
-						const { error: deleteError } = await supabase.storage
-							.from("thumbnails")
-							.remove(filePaths);
-
-						if (!deleteError) {
-							results.deletedFiles += filePaths.length;
-							console.log(
-								`Deleted ${filePaths.length} thumbnails from orphaned folder: ${eventId}`
-							);
-						}
+				if (folder.id !== null || !eventIdPattern.test(eventId)) continue;
+				results.checkedFolders++;
+				if (!(await isOrphan(eventId))) continue;
+				const paths: string[] = [];
+				await collect(eventId, paths);
+				for (let start = 0; start < paths.length; start += batchSize) {
+					const batch = paths.slice(start, start + batchSize);
+					if (!(await isOrphan(eventId))) break;
+					results.candidateFiles += batch.length;
+					if (results.dryRun) continue;
+					const { data, error } = await storage.remove(batch);
+					results.deletedFiles += data?.length ?? 0;
+					if (error || data?.length !== batch.length) {
+						results.errors.push(`Incomplete removal in ${bucket}/${eventId}`);
+						break;
 					}
 				}
 			}
 		}
-
-		console.log(
-			`Cleanup complete. Checked ${results.checkedFolders} folders, deleted ${results.deletedFolders.length} orphaned folders with ${results.deletedFiles} files`
-		);
-
-		return new Response(
-			JSON.stringify({
-				success: true,
-				message: "Storage cleanup completed",
-				results,
-			}),
-			{
-				headers: jsonHeaders,
-				status: 200,
-			}
-		);
+		const success = results.errors.length === 0;
+		console.log("Orphan cleanup", results);
+		return new Response(JSON.stringify({ success, results }), {
+			headers: jsonHeaders,
+			status: success ? 200 : 500,
+		});
 	} catch (error) {
 		console.error("Cleanup error", error);
 

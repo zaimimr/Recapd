@@ -37,7 +37,6 @@ Deno.serve(async (req) => {
 			deletedMediaItems: 0,
 			deletedParticipants: 0,
 			deletedEvents: 0,
-			orphanedStorageFiles: 0,
 			errors: [] as string[],
 		};
 
@@ -160,68 +159,10 @@ Deno.serve(async (req) => {
 			}
 		}
 
-		// 7. Orphan storage sweep - delete files for events that no longer exist
-		console.log("Starting orphan storage sweep...");
-
-		const { data: activeEvents } = await supabase.from("events").select("id");
-		const activeEventIds = new Set((activeEvents || []).map((e) => e.id));
-
-		for (const bucket of ["event-photos", "thumbnails"] as const) {
-			const { data: topLevel, error: topError } = await supabase.storage
-				.from(bucket)
-				.list("", { limit: 1000 });
-
-			if (topError || !topLevel) {
-				results.errors.push(
-					`Failed to list ${bucket} for orphan sweep: ${topError?.message || "no data"}`
-				);
-				continue;
-			}
-
-			for (const folder of topLevel) {
-				if (!folder.name || activeEventIds.has(folder.name)) continue;
-
-				// Orphaned event folder - recursively collect all file paths
-				const filePaths: string[] = [];
-				const collectFiles = async (prefix: string) => {
-					const { data: items } = await supabase.storage
-						.from(bucket)
-						.list(prefix, { limit: 10000 });
-					if (!items) return;
-					for (const item of items) {
-						const path = `${prefix}/${item.name}`;
-						if (item.metadata) {
-							filePaths.push(path);
-						} else {
-							await collectFiles(path);
-						}
-					}
-				};
-				await collectFiles(folder.name);
-
-				if (filePaths.length > 0) {
-					const { error: removeError } = await supabase.storage.from(bucket).remove(filePaths);
-
-					if (removeError) {
-						results.errors.push(
-							`Failed to delete orphaned files in ${bucket}/${folder.name}: ${removeError.message}`
-						);
-					} else {
-						results.orphanedStorageFiles += filePaths.length;
-						console.log(`Deleted ${filePaths.length} orphaned files from ${bucket}/${folder.name}`);
-					}
-				}
-			}
-		}
-
-		console.log(
-			`Cleanup complete. Processed ${results.expiredEvents.length} expired events, deleted ${results.orphanedStorageFiles} orphaned storage files`
-		);
-
 		return new Response(
 			JSON.stringify({
 				success: true,
-				message: `Processed ${results.expiredEvents.length} expired events, cleaned ${results.orphanedStorageFiles} orphaned files`,
+				message: `Processed ${results.expiredEvents.length} expired events`,
 				results,
 			}),
 			{
