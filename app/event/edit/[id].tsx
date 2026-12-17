@@ -75,11 +75,11 @@ export default function EditEventScreen() {
 	);
 
 	useEffect(() => {
-		if (!isLoadingEvent && (!currentEvent || !isHost)) {
+		if (!isLoadingEvent && !isDeleting && (!currentEvent || !isHost)) {
 			Alert.alert("Error", "You do not have permission to edit this event");
 			router.back();
 		}
-	}, [isLoadingEvent, currentEvent, isHost, router]);
+	}, [isLoadingEvent, isDeleting, currentEvent, isHost, router]);
 	function openStartPicker() {
 		setTempDate(startDate);
 		setAndroidPickerMode("date");
@@ -175,10 +175,10 @@ export default function EditEventScreen() {
 						if (!user || !id) return;
 						setIsDeleting(true);
 						const success = await deleteEvent(id, user.id);
-						setIsDeleting(false);
 						if (success) {
 							router.replace("/(tabs)/events");
 						} else {
+							setIsDeleting(false);
 							Alert.alert("Error", "Failed to delete event. Please try again.");
 						}
 					},

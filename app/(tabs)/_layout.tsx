@@ -1,5 +1,6 @@
 import { Tabs } from "expo-router";
 import { Platform, StyleSheet } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Icon, { type IconName } from "@/components/ui/Icon";
 import { theme } from "@/constants/theme";
 
@@ -8,13 +9,19 @@ function TabBarIcon({ name, color }: { name: IconName; color: string }) {
 }
 
 export default function TabLayout() {
+	const insets = useSafeAreaInsets();
+	const tabBarStyle =
+		Platform.OS === "android"
+			? [styles.tabBar, { height: 66 + insets.bottom, paddingBottom: insets.bottom }]
+			: styles.tabBar;
+
 	return (
 		<Tabs
 			screenOptions={{
 				headerShown: false,
 				tabBarActiveTintColor: theme.accent,
 				tabBarInactiveTintColor: theme.textDisabled,
-				tabBarStyle: styles.tabBar,
+				tabBarStyle,
 				tabBarLabelStyle: styles.tabLabel,
 				tabBarItemStyle: styles.tabItem,
 				sceneStyle: { backgroundColor: theme.page },

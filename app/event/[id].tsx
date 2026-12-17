@@ -12,6 +12,7 @@ import {
 	Text,
 	View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import EventInfoCard from "@/components/EventInfoCard";
 import GuestSheet from "@/components/GuestSheet";
 import MasonryGrid from "@/components/MasonryGrid";
@@ -172,6 +173,7 @@ export default function EventScreen() {
 		justJoined?: string;
 	}>();
 	const router = useRouter();
+	const insets = useSafeAreaInsets();
 	const user = useAuthStore((state) => state.user);
 	const showPaywall = useSubscriptionStore((state) => state.showPaywall);
 	const {
@@ -981,7 +983,10 @@ export default function EventScreen() {
 			/>
 
 			{id ? (
-				<View style={styles.uploadBarDock} pointerEvents="box-none">
+				<View
+					style={[styles.uploadBarDock, { bottom: space.xl + insets.bottom }]}
+					pointerEvents="box-none"
+				>
 					<UploadProgressBar eventId={id} />
 				</View>
 			) : null}
