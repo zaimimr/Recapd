@@ -1,6 +1,12 @@
+import { useEffect } from "react";
+import { privacyPage } from "../seo";
 import "../styles/Page.css";
 
 export default function Privacy() {
+	useEffect(() => {
+		document.title = privacyPage.title;
+	}, []);
+
 	return (
 		<div className="page-container">
 			<h1>Privacy Policy</h1>

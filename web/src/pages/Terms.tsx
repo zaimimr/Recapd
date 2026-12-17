@@ -1,6 +1,12 @@
+import { useEffect } from "react";
+import { termsPage } from "../seo";
 import "../styles/Page.css";
 
 export default function Terms() {
+	useEffect(() => {
+		document.title = termsPage.title;
+	}, []);
+
 	return (
 		<div className="page-container">
 			<h1>Terms of Service</h1>

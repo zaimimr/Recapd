@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hub, occasionBySlug, occasions } from "../occasions";
-import { pages, renderPage, sitemap } from "../seo";
+import { infoPages, pages, renderPage, sitemap } from "../seo";
 
 const template = `<html lang="en"><head><title>Home</title>
 <meta name="description" content="home" />
@@ -73,6 +73,23 @@ describe("renderPage", () => {
 			"MobileApplication",
 			"BreadcrumbList",
 		]);
+	});
+});
+
+describe("infoPages", () => {
+	it("gives privacy, support and terms their own title, description and canonical", () => {
+		expect(infoPages.map((page) => page.path)).toEqual(["/privacy", "/support", "/terms"]);
+		const titles = infoPages.map((page) => page.title);
+		expect(new Set(titles).size).toBe(3);
+		for (const page of infoPages) {
+			const html = renderPage(template, page);
+			expect(html).toContain(`<title>${page.title}</title>`);
+			expect(html).not.toContain("<title>Home</title>");
+			expect(html).toContain(`<link rel="canonical" href="https://recapd.app${page.path}" />`);
+			expect(html).toContain(`<meta property="og:url" content="https://recapd.app${page.path}" />`);
+			expect(html).toContain(`<meta name="description" content="${page.description}" />`);
+			expect(html).toContain('<div id="root"><main><h1>');
+		}
 	});
 });
 

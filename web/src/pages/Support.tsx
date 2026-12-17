@@ -1,6 +1,12 @@
+import { useEffect } from "react";
+import { supportPage } from "../seo";
 import "../styles/Page.css";
 
 export default function Support() {
+	useEffect(() => {
+		document.title = supportPage.title;
+	}, []);
+
 	return (
 		<div className="page-container">
 			<h1>Support</h1>

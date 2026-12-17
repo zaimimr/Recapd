@@ -97,6 +97,40 @@ const hubPage: Page = {
 
 export const pages: Page[] = [hubPage, ...occasions.map(occasionPage)];
 
+const infoPage = (path: string, heading: string, description: string): Page => ({
+	path,
+	lang: "en",
+	title: `${heading} | Recapd`,
+	description,
+	alternates: [],
+	breadcrumbs: [
+		{ name: "Recapd", path: "/" },
+		{ name: heading, path },
+	],
+	faqs: [],
+	body: `<h1>${escapeHtml(heading)}</h1><p>${escapeHtml(description)}</p>`,
+});
+
+export const privacyPage = infoPage(
+	"/privacy",
+	"Privacy Policy",
+	"What Recapd collects, which device permissions it asks for and how your event photos and videos are stored and deleted."
+);
+
+export const supportPage = infoPage(
+	"/support",
+	"Support",
+	"Answers to common questions about creating events, joining with a code and sharing photos in Recapd, and how to contact us."
+);
+
+export const termsPage = infoPage(
+	"/terms",
+	"Terms of Service",
+	"The terms that apply when you use Recapd to create events and share photos and videos."
+);
+
+export const infoPages: Page[] = [privacyPage, supportPage, termsPage];
+
 function setAttribute(html: string, pattern: RegExp, value: string) {
 	return html.replace(pattern, (_, start, end) => `${start}${escapeHtml(value)}${end}`);
 }
@@ -181,9 +215,7 @@ export function sitemap(lastmod: string) {
 	const entries: Pick<Page, "path" | "alternates">[] = [
 		{ path: "/", alternates: [] },
 		...pages,
-		{ path: "/privacy", alternates: [] },
-		{ path: "/support", alternates: [] },
-		{ path: "/terms", alternates: [] },
+		...infoPages,
 	];
 	const urls = entries.map((entry) =>
 		[
