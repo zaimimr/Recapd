@@ -61,7 +61,7 @@ const noAppFaqEn = {
 
 const deletionFaqEn = {
 	q: "How long are the photos kept?",
-	a: "The album stays up for 14 days after the event so everyone can download full-resolution copies. Then it is deleted automatically.",
+	a: "The album stays up for 14 days after the event so everyone can download full-resolution copies. Then it is deleted automatically. The host can delay that once, by 7 days. Albums with an event pass stay for 60 days, and albums of a host with Pro stay while the subscription is active.",
 };
 
 const autoFindFaqNb = {
@@ -81,7 +81,7 @@ const freeFaqNb = {
 
 const deletionFaqNb = {
 	q: "Hvor lenge ligger bildene ute?",
-	a: "Albumet er tilgjengelig i 14 dager etter arrangementet, så alle kan laste ned bildene i full oppløsning. Deretter slettes det automatisk.",
+	a: "Albumet er tilgjengelig i 14 dager etter arrangementet, så alle kan laste ned bildene i full oppløsning. Deretter slettes det automatisk. Verten kan utsette slettingen én gang, med 7 dager. Album med arrangementspass ligger ute i 60 dager, og album fra en vert med Pro ligger ute så lenge abonnementet er aktivt.",
 };
 
 export const occasions: Occasion[] = [
@@ -1120,7 +1120,7 @@ export const occasions: Occasion[] = [
 			autoFindFaqEn,
 			{
 				q: "Is it safe for photos of children?",
-				a: "The album is private to people with the code, there is no public feed, and the host can remove any photo. Everything is deleted 14 days after the event.",
+				a: "The album is private to people with the code, there is no public feed, and the host can remove any photo. Albums are deleted 14 days after the event unless the host has Pro or an event pass.",
 			},
 			noAppFaqEn,
 			freeFaqEn,
@@ -1440,7 +1440,7 @@ export const occasions: Occasion[] = [
 			},
 			{
 				q: "Hvor lenge ligger bildene ute?",
-				a: "Albumet er tilgjengelig i 14 dager etter arrangementet. Deretter slettes det automatisk.",
+				a: "Albumet er tilgjengelig i 14 dager etter arrangementet. Deretter slettes det automatisk. Verten kan utsette slettingen én gang, med 7 dager. Album med arrangementspass ligger ute i 60 dager, og album fra en vert med Pro ligger ute så lenge abonnementet er aktivt.",
 			},
 		],
 		related: ["konfirmasjon-bilder", "bursdag-bilder", "fest-bilder"],
@@ -1487,7 +1487,7 @@ export const occasions: Occasion[] = [
 			},
 			{
 				q: "Hvor lenge ligger bildene ute?",
-				a: "I 14 dager etter arrangementet. Deretter slettes albumet automatisk.",
+				a: "I 14 dager etter arrangementet. Deretter slettes albumet automatisk. Verten kan utsette slettingen én gang, med 7 dager. Album med arrangementspass ligger ute i 60 dager, og album fra en vert med Pro ligger ute så lenge abonnementet er aktivt.",
 			},
 		],
 		related: ["fest-bilder", "bursdag-bilder", "russ-bilder"],

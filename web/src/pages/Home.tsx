@@ -78,7 +78,7 @@ const faqs = [
 	},
 	{
 		q: "What happens to my photos after the event?",
-		a: "Media is stored for 14 days. During that time, anyone in the event can browse and download full-resolution copies. After 14 days, the shared data is automatically cleaned up.",
+		a: "Albums are deleted automatically 14 days after the event ends, or 14 days after the album was created if that is later. Until then, anyone in the event can browse and download full-resolution copies. The host can delay the deletion once, by 7 days, during the last 2 days. An album with an event pass is kept for 60 days after the event ends. Albums hosted by someone with Pro are kept while the subscription is active, then deleted within about 30 days after it ends.",
 	},
 	{
 		q: "Is Recapd free?",
@@ -442,7 +442,7 @@ export default function Home() {
 									<li>Up to 12 participants</li>
 									<li>Unlimited photos and videos</li>
 									<li>Full-resolution downloads</li>
-									<li>14-day storage</li>
+									<li>Albums kept 14 days after the event</li>
 									<li>Video uploads up to 30 seconds</li>
 								</ul>
 							</div>
@@ -462,7 +462,7 @@ export default function Home() {
 									<li>Unlimited participants</li>
 									<li>Unlimited photos and videos</li>
 									<li>Full-resolution downloads</li>
-									<li>14-day storage</li>
+									<li>Albums kept while Pro is active</li>
 									<li>Video uploads up to 5 minutes</li>
 								</ul>
 							</div>
