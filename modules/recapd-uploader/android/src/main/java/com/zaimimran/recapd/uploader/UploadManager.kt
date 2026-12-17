@@ -36,6 +36,7 @@ object UploadManager {
   @Volatile var maxConcurrentVideos: Int = 1
   @Volatile var chunkBytes: Int = 1 * 1024 * 1024
 
+  private val restored = mutableSetOf<String>()
   private val queue = ConcurrentHashMap<String, UploadJob>()
 
   private val refreshLock = Any()
@@ -46,13 +47,61 @@ object UploadManager {
       .build()
   }
 
-  fun attach(ctx: Context, mod: Module) {
+  private fun initialize(ctx: Context) {
+    if (context != null) return
     context = ctx.applicationContext
-    module = mod
-    loadQueue()
+    try {
+      queue.putAll(readJobs(queueFile()))
+      queue.values.filter { it.status == JobStatus.SYNCING }.forEach { restored.add(it.uploadId) }
+    } catch (error: Exception) {
+      context = null
+      android.util.Log.e("recapd-uploader", "Cannot restore queue: ${error.javaClass.simpleName}")
+      throw IllegalStateException("Cannot restore upload queue")
+    }
   }
 
-  fun configure(config: UploaderConfig) {
+  @Synchronized fun attach(ctx: Context, mod: Module) {
+    initialize(ctx)
+    module = mod
+  }
+
+  @Synchronized fun startWorker(ctx: Context, data: Data, id: String): UploadJob? {
+    initialize(ctx)
+    if (bearerToken.isEmpty()) {
+      supabaseUrl = data.getString("supabaseUrl").orEmpty()
+      anonKey = data.getString("anonKey").orEmpty()
+      bearerToken = data.getString("bearerToken").orEmpty()
+      refreshToken = data.getString("refreshToken").orEmpty()
+      bucket = data.getString("bucket") ?: bucket
+      maxConcurrentPhotos = data.getInt("photos", maxConcurrentPhotos)
+      maxConcurrentVideos = data.getInt("videos", maxConcurrentVideos)
+      chunkBytes = data.getInt("chunkBytes", chunkBytes)
+    }
+    val job = queue[id] ?: return null
+    if (job.metadata.isEmpty() || job.status == JobStatus.FAILED ||
+        job.objectName != data.getString("objectName") || job.owner != subject(bearerToken)) return null
+    restored.remove(id)
+    job.status = JobStatus.SYNCING
+    kick()
+    return job
+  }
+
+  @Synchronized fun tokenFor(job: UploadJob): String {
+    check(queue[job.uploadId] === job && subject(bearerToken) == job.owner)
+    return bearerToken
+  }
+
+  private fun subject(token: String): String = runCatching {
+    val bytes = android.util.Base64.decode(token.split('.')[1], android.util.Base64.URL_SAFE)
+    JSONObject(String(bytes, Charsets.UTF_8)).getString("sub")
+  }.getOrDefault("")
+
+  @Synchronized fun configure(config: UploaderConfig) {
+    val owner = subject(config.bearerToken)
+    if (subject(bearerToken) != owner) refreshToken = ""
+    for (job in queue.values) {
+      if (job.owner != owner && job.status == JobStatus.SYNCING) job.status = JobStatus.QUEUED
+    }
     supabaseUrl = config.supabaseUrl
     anonKey = config.anonKey
     bearerToken = config.bearerToken
@@ -66,11 +115,14 @@ object UploadManager {
     kick()
   }
 
-  fun enqueue(items: List<UploadItemInput>): List<String> {
+  @Synchronized fun enqueue(items: List<UploadItemInput>): List<String> {
     val ids = mutableListOf<String>()
     for (item in items) {
-      val job = UploadJob.fromInput(item)
-      queue[item.uploadId] = job
+      val job = UploadJob.fromInput(item, subject(bearerToken))
+      require(job.owner.isNotEmpty() && item.capturedAt.isNotEmpty())
+      val old = queue[item.uploadId]
+      if (old == null || old.metadata.isEmpty()) queue[item.uploadId] = job
+      else require(old.owner == job.owner && old.objectName == job.objectName)
       ids.add(item.uploadId)
     }
     saveQueue()
@@ -78,46 +130,48 @@ object UploadManager {
     return ids
   }
 
-  fun cancel(uploadId: String) {
+  @Synchronized fun cancel(uploadId: String) {
     context?.let {
       WorkManager.getInstance(it).cancelUniqueWork(WORK_NAME_PREFIX + uploadId)
     }
     queue.remove(uploadId)
     saveQueue()
+    kick()
   }
 
-  fun clearFailed() {
-    val toRemove = queue.values.filter { it.status == JobStatus.FAILED }.map { it.uploadId }
+  @Synchronized fun clearFailed() {
+    val toRemove = queue.values.filter { it.status == JobStatus.FAILED && it.owner == subject(bearerToken) }.map { it.uploadId }
     toRemove.forEach { queue.remove(it) }
     saveQueue()
   }
 
-  fun retry(uploadId: String) {
+  @Synchronized fun retry(uploadId: String) {
     val job = queue[uploadId] ?: return
+    if (job.status != JobStatus.FAILED) return
     job.status = JobStatus.QUEUED
     job.lastError = null
-    job.attemptCount = 0
+    job.attemptCount = 1
     saveQueue()
-    enqueueWork(job)
+    kick()
   }
 
-  fun kick() {
-    val ctx = context ?: return
-    var photos = 0
-    var videos = 0
-    for (job in queue.values) {
-      if (job.status == JobStatus.COMPLETED || job.status == JobStatus.FAILED) continue
-      if (job.mediaType == "video") {
-        if (videos < maxConcurrentVideos) {
-          enqueueWork(job)
-          videos++
-        }
-      } else {
-        if (photos < maxConcurrentPhotos) {
-          enqueueWork(job)
-          photos++
-        }
-      }
+  @Synchronized fun kick() {
+    val owner = subject(bearerToken)
+    if (owner.isEmpty()) return
+    for (id in restored.toList()) {
+      val job = queue[id]
+      if (job != null && job.owner == owner && job.status == JobStatus.SYNCING) enqueueWork(job)
+      restored.remove(id)
+    }
+    val waiting = availableJobs(queue.values, owner, maxConcurrentPhotos, maxConcurrentVideos)
+    if (waiting.isEmpty()) return
+    waiting.forEach { it.status = JobStatus.SYNCING }
+    try {
+      saveQueue()
+      waiting.forEach { enqueueWork(it) }
+    } catch (error: Exception) {
+      waiting.forEach { it.status = JobStatus.QUEUED }
+      throw error
     }
   }
 
@@ -139,6 +193,8 @@ object UploadManager {
       .putString("refreshToken", refreshToken)
       .putString("bucket", bucket)
       .putInt("chunkBytes", chunkBytes)
+      .putInt("photos", maxConcurrentPhotos)
+      .putInt("videos", maxConcurrentVideos)
       .build()
     val constraints = Constraints.Builder()
       .setRequiredNetworkType(NetworkType.CONNECTED)
@@ -156,8 +212,8 @@ object UploadManager {
     )
   }
 
-  fun snapshot(): Map<String, Any> {
-    val items = queue.values.map {
+  @Synchronized fun snapshot(): Map<String, Any> {
+    val items = queue.values.filter { it.metadata.isNotEmpty() && it.owner == subject(bearerToken) }.map {
       mapOf(
         "uploadId" to it.uploadId,
         "status" to it.status.value,
@@ -174,12 +230,11 @@ object UploadManager {
     return mapOf("items" to items)
   }
 
-  fun emitProgress(uploadId: String, bytes: Long, total: Long) {
+  @Synchronized fun emitProgress(uploadId: String, bytes: Long, total: Long) {
     queue[uploadId]?.also {
       it.bytesUploaded = bytes
       it.totalBytes = total
     }
-    saveQueue()
     module?.sendEvent("onProgress", mapOf(
       "uploadId" to uploadId,
       "bytesUploaded" to bytes,
@@ -187,23 +242,30 @@ object UploadManager {
     ))
   }
 
-  fun emitCompleted(uploadId: String, objectName: String, thumbnailPath: String? = null) {
-    queue.remove(uploadId)
-    saveQueue()
+  @Synchronized fun emitCompleted(uploadId: String, objectName: String, thumbnailPath: String? = null) {
+    val completed = queue.remove(uploadId) ?: return
+    try {
+      saveQueue()
+    } catch (error: Exception) {
+      queue[uploadId] = completed
+      throw error
+    }
+    kick()
     module?.sendEvent("onItemCompleted", mapOf(
       "uploadId" to uploadId,
       "objectName" to objectName,
+      "recorded" to true,
       "thumbnailPath" to (thumbnailPath ?: "")
     ))
     pingDrainIfEmpty()
   }
 
-  fun emitFailed(uploadId: String, error: String) {
-    queue[uploadId]?.also {
-      it.status = JobStatus.FAILED
-      it.lastError = error
-    }
+  @Synchronized fun emitFailed(uploadId: String, error: String) {
+    val job = queue[uploadId] ?: return
+    job.status = JobStatus.FAILED
+    job.lastError = error
     saveQueue()
+    kick()
     module?.sendEvent("onItemFailed", mapOf(
       "uploadId" to uploadId,
       "error" to error
@@ -226,7 +288,18 @@ object UploadManager {
     }
   }
 
-  fun currentBearerToken(): String = bearerToken
+  @Synchronized fun checkpoint(job: UploadJob, metadata: String, verified: Boolean) {
+    tokenFor(job)
+    job.metadata = metadata
+    job.verified = verified
+    saveQueue()
+  }
+
+  @Synchronized fun retrying(job: UploadJob, attempt: Int) {
+    if (queue[job.uploadId] !== job) return
+    job.attemptCount = attempt
+    saveQueue()
+  }
 
   fun isBearerStale(token: String): Boolean {
     val expiry = jwtExpiryMillis(token) ?: return true
@@ -297,13 +370,12 @@ object UploadManager {
         val json = JSONObject(bodyStr)
         val access = json.optString("access_token", "")
         if (access.isEmpty()) return null
-        bearerToken = access
-        val newRefresh = json.optString("refresh_token", "")
-        if (newRefresh.isNotEmpty()) {
-          refreshToken = newRefresh
+        synchronized(this) {
+          if (token != refreshToken || subject(access) != subject(bearerToken)) return null
+          bearerToken = access
+          refreshToken = json.optString("refresh_token", "").ifEmpty { token }
+          emitTokenRefreshed(access, refreshToken, json.optInt("expires_in", 3600))
         }
-        val expiresIn = json.optInt("expires_in", 3600)
-        emitTokenRefreshed(access, refreshToken, expiresIn)
         access
       }
     } catch (e: Exception) {
@@ -317,27 +389,34 @@ object UploadManager {
     return File(dir, "queue.json")
   }
 
-  private fun saveQueue() {
-    val ctx = context ?: return
-    val arr = JSONArray()
-    for (job in queue.values) {
-      arr.put(JSONObject(job.toMap()))
-    }
-    runCatching { queueFile().writeText(arr.toString()) }
-  }
+  private fun saveQueue() = writeJobs(queueFile(), queue.values)
+}
 
-  private fun loadQueue() {
-    val ctx = context ?: return
-    val file = queueFile()
-    if (!file.exists()) return
-    runCatching {
-      val arr = JSONArray(file.readText())
-      for (i in 0 until arr.length()) {
-        val obj = arr.getJSONObject(i)
-        val job = UploadJob.fromJson(obj) ?: continue
-        queue[job.uploadId] = job
-      }
-    }
+fun writeJobs(file: File, jobs: Collection<UploadJob>) {
+  val temp = File(file.parentFile, file.name + ".tmp")
+  val data = JSONArray()
+  jobs.forEach { data.put(JSONObject(it.toMap())) }
+  temp.outputStream().use {
+    it.write(data.toString().toByteArray())
+    it.fd.sync()
+  }
+  if (!temp.renameTo(file)) throw java.io.IOException("Cannot commit upload queue")
+}
+
+fun readJobs(file: File): Map<String, UploadJob> {
+  if (!file.exists()) return emptyMap()
+  val data = JSONArray(file.readText())
+  return (0 until data.length()).map {
+    requireNotNull(UploadJob.fromJson(data.getJSONObject(it)))
+  }.associateBy { it.uploadId }.also { require(it.size == data.length()) }
+}
+
+fun availableJobs(jobs: Collection<UploadJob>, owner: String, photos: Int, videos: Int): List<UploadJob> {
+  val owned = jobs.filter { it.owner == owner && it.metadata.isNotEmpty() }
+  return listOf(false, true).flatMap { video ->
+    val group = owned.filter { (it.mediaType == "video") == video }
+    val free = (if (video) videos else photos) - group.count { it.status == JobStatus.SYNCING }
+    group.filter { it.status == JobStatus.QUEUED }.take(free.coerceAtLeast(0))
   }
 }
 
@@ -362,6 +441,9 @@ data class UploadJob(
   val eventId: String,
   val userId: String,
   val fileFingerprint: String,
+  val owner: String,
+  var metadata: String,
+  var verified: Boolean = false,
   var status: JobStatus = JobStatus.QUEUED,
   var bytesUploaded: Long = 0,
   var totalBytes: Long = 0,
@@ -378,6 +460,9 @@ data class UploadJob(
     "eventId" to eventId,
     "userId" to userId,
     "fileFingerprint" to fileFingerprint,
+    "owner" to owner,
+    "metadata" to metadata,
+    "verified" to verified,
     "status" to status.value,
     "bytesUploaded" to bytesUploaded,
     "totalBytes" to totalBytes,
@@ -386,7 +471,7 @@ data class UploadJob(
   )
 
   companion object {
-    fun fromInput(input: UploadItemInput) = UploadJob(
+    fun fromInput(input: UploadItemInput, owner: String) = UploadJob(
       uploadId = input.uploadId,
       assetIdentifier = input.assetIdentifier?.takeIf { it.isNotEmpty() },
       fileUri = input.fileUri?.takeIf { it.isNotEmpty() },
@@ -395,7 +480,24 @@ data class UploadJob(
       mediaType = input.mediaType,
       eventId = input.eventId,
       userId = input.userId,
-      fileFingerprint = input.fileFingerprint
+      fileFingerprint = input.fileFingerprint,
+      owner = owner,
+      metadata = JSONObject()
+        .put("id", java.util.UUID.nameUUIDFromBytes("recapd:${input.uploadId}:${input.objectName}".toByteArray()).toString())
+        .put("event_id", input.eventId)
+        .put("uploaded_by_user_id", input.userId)
+        .put("storage_path", input.objectName)
+        .put("media_type", input.mediaType)
+        .put("visibility", "shared")
+        .put("captured_at", input.capturedAt)
+        .put("width", input.width)
+        .put("height", input.height)
+        .put("duration_milliseconds", input.durationMs.takeIf { input.mediaType == "video" })
+        .put("latitude", input.latitude)
+        .put("longitude", input.longitude)
+        .put("file_size_bytes", input.fileSizeBytes)
+        .put("thumbnail_path", input.thumbnailPath)
+        .toString()
     )
 
     fun fromJson(o: JSONObject): UploadJob? {
@@ -410,6 +512,9 @@ data class UploadJob(
         eventId = o.optString("eventId"),
         userId = o.optString("userId"),
         fileFingerprint = o.optString("fileFingerprint"),
+        owner = o.optString("owner"),
+        metadata = o.optString("metadata"),
+        verified = o.optBoolean("verified"),
         status = JobStatus.of(o.optString("status")),
         bytesUploaded = o.optLong("bytesUploaded"),
         totalBytes = o.optLong("totalBytes"),

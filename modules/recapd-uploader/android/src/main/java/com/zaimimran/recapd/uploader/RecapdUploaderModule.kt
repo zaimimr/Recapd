@@ -67,4 +67,12 @@ class UploadItemInput : Record {
   @Field var eventId: String = ""
   @Field var userId: String = ""
   @Field var fileFingerprint: String = ""
+  @Field var capturedAt: String = ""
+  @Field var width: Int = 0
+  @Field var height: Int = 0
+  @Field var durationMs: Int = 0
+  @Field var latitude: Double? = null
+  @Field var longitude: Double? = null
+  @Field var fileSizeBytes: Long? = null
+  @Field var thumbnailPath: String? = null
 }

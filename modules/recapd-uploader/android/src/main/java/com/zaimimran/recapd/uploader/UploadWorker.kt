@@ -25,145 +25,108 @@ class UploadWorker(
   }
 
   override suspend fun doWork(): Result {
-    val data = inputData
-    val uploadId = data.getString("uploadId") ?: return Result.failure()
-    val objectName = data.getString("objectName") ?: ""
-    val contentType = data.getString("contentType") ?: "application/octet-stream"
-    val mediaType = data.getString("mediaType") ?: "photo"
-    val eventId = data.getString("eventId") ?: ""
-    val userId = data.getString("userId") ?: ""
-    val fingerprint = data.getString("fingerprint") ?: uploadId
-    val assetIdentifier = data.getString("assetIdentifier") ?: ""
-    val fileUri = data.getString("fileUri") ?: ""
-    val supabaseUrl = data.getString("supabaseUrl") ?: ""
-    val anonKey = data.getString("anonKey") ?: ""
-    val refreshToken = data.getString("refreshToken") ?: ""
-    val bucket = data.getString("bucket") ?: "event-photos"
-    var bearerToken = UploadManager.currentBearerToken().ifEmpty { data.getString("bearerToken") ?: "" }
-    val chunkBytes = data.getInt("chunkBytes", 1 * 1024 * 1024)
-
-    if (supabaseUrl.isEmpty() || anonKey.isEmpty()) {
-      UploadManager.emitFailed(uploadId, "uploader not configured")
-      return Result.failure()
-    }
-
-    val staged = try {
-      stageSource(uploadId, assetIdentifier, fileUri, objectName)
-    } catch (e: Exception) {
-      UploadManager.emitFailed(uploadId, "source unavailable: ${e.message}")
-      return Result.failure()
-    }
-    val totalBytes = staged.length()
-
-    val thumbnailPath = generateAndUploadThumbnail(
-      supabaseUrl = supabaseUrl,
-      anonKey = anonKey,
-      bearerToken = bearerToken,
-      objectName = objectName,
-      staged = staged,
-      contentType = contentType
-    )
-
+    val id = inputData.getString("uploadId") ?: return Result.failure()
+    val job = UploadManager.startWorker(applicationContext, inputData, id) ?: return Result.failure()
     return try {
-      val tusUrl = try {
-        ensureTusUpload(
-          supabaseUrl = supabaseUrl,
-          anonKey = anonKey,
-          bearerToken = bearerToken,
-          bucket = bucket,
-          objectName = objectName,
-          contentType = contentType,
-          totalBytes = totalBytes,
-          fingerprint = fingerprint
-        )
-      } catch (e: Exception) {
-        val msg = e.message ?: ""
-        val authShaped =
-          msg.contains("401") || ((msg.contains("400") || msg.contains("403")) && UploadManager.isBearerStale(bearerToken))
-        if (authShaped && refreshToken.isNotEmpty()) {
-          val fresh = UploadManager.refreshAccessTokenIfStale(bearerToken)
-          if (fresh != null && fresh != bearerToken) {
-            bearerToken = fresh
-            ensureTusUpload(
-              supabaseUrl = supabaseUrl,
-              anonKey = anonKey,
-              bearerToken = bearerToken,
-              bucket = bucket,
-              objectName = objectName,
-              contentType = contentType,
-              totalBytes = totalBytes,
-              fingerprint = fingerprint
-            )
-          } else throw e
-        } else throw e
+      val token = UploadManager.tokenFor(job)
+      try {
+        upload(job, token)
+      } catch (error: UploadHttpError) {
+        if (error.code != 401 && !(error.code in listOf(400, 403) && UploadManager.isBearerStale(token))) throw error
+        UploadManager.refreshAccessTokenIfStale(token) ?: throw error
+        upload(job, UploadManager.tokenFor(job))
       }
-      var offset = fetchOffset(tusUrl, anonKey, bearerToken)
-      val input = staged.inputStream()
-      input.skip(offset)
-      input.use { stream ->
-        val buf = ByteArray(chunkBytes)
-        while (offset < totalBytes) {
-          val read = stream.read(buf, 0, minOf(chunkBytes.toLong(), totalBytes - offset).toInt())
-          if (read <= 0) break
-          val body = buf.copyOf(read).toRequestBody("application/offset+octet-stream".toMediaTypeOrNull())
-          val req = Request.Builder()
-            .url(tusUrl)
-            .patch(body)
-            .header("Tus-Resumable", "1.0.0")
-            .header("Upload-Offset", offset.toString())
-            .header("Authorization", "Bearer $bearerToken")
-            .header("apikey", anonKey)
-            .build()
-          val resp = client.newCall(req).execute()
-          var patchCode = resp.code
-          var nextOffsetHeader = resp.header("Upload-Offset")
-          resp.close()
-
-          val patchAuthShaped =
-            patchCode == 401 || ((patchCode == 400 || patchCode == 403) && UploadManager.isBearerStale(bearerToken))
-          if (patchAuthShaped && refreshToken.isNotEmpty()) {
-            val fresh = UploadManager.refreshAccessTokenIfStale(bearerToken)
-            if (fresh != null && fresh != bearerToken) {
-              bearerToken = fresh
-              val retryReq = Request.Builder()
-                .url(tusUrl)
-                .patch(buf.copyOf(read).toRequestBody("application/offset+octet-stream".toMediaTypeOrNull()))
-                .header("Tus-Resumable", "1.0.0")
-                .header("Upload-Offset", offset.toString())
-                .header("Authorization", "Bearer $bearerToken")
-                .header("apikey", anonKey)
-                .build()
-              val retryResp = client.newCall(retryReq).execute()
-              patchCode = retryResp.code
-              nextOffsetHeader = retryResp.header("Upload-Offset")
-              retryResp.close()
-            }
-          }
-
-          if (patchCode !in 200..299) {
-            throw RuntimeException("PATCH $patchCode")
-          }
-          val nextOffset = nextOffsetHeader?.toLongOrNull() ?: (offset + read.toLong())
-          if (nextOffset <= offset) throw RuntimeException("non-advancing offset")
-          offset = nextOffset
-          UploadManager.emitProgress(uploadId, offset, totalBytes)
-        }
-      }
-      verifyExists(
-        supabaseUrl = supabaseUrl,
-        anonKey = anonKey,
-        bearerToken = bearerToken,
-        bucket = bucket,
-        objectName = objectName
-      )
-      staged.delete()
-      UploadManager.emitCompleted(uploadId, objectName, thumbnailPath)
       Result.success()
-    } catch (e: Exception) {
-      UploadManager.emitFailed(uploadId, e.message ?: "unknown")
-      Result.retry()
-    } finally {
-      runCatching { if (staged.exists()) staged.delete() }
+    } catch (error: Exception) {
+      if (error is java.util.concurrent.CancellationException) throw error
+      if (isStopped) return Result.failure()
+      if (shouldRetry(error, runAttemptCount)) {
+        UploadManager.retrying(job, runAttemptCount + 1)
+        Result.retry()
+      } else {
+        UploadManager.emitFailed(id, if (error is UploadHttpError) "HTTP ${error.code}" else error.javaClass.simpleName)
+        Result.failure()
+      }
+    }
+  }
+
+  private fun upload(job: UploadJob, bearerToken: String) {
+    val supabaseUrl = inputData.getString("supabaseUrl") ?: error("Missing URL")
+    val anonKey = inputData.getString("anonKey") ?: error("Missing key")
+    val bucket = inputData.getString("bucket") ?: "event-photos"
+    val meta = org.json.JSONObject(job.metadata)
+    if (!job.verified) {
+      val staged = stageSource(job.uploadId, job.assetIdentifier.orEmpty(), job.fileUri.orEmpty(), job.objectName)
+      try {
+        val size = staged.length()
+        require(size > 0)
+        meta.put("file_size_bytes", size)
+        val prefs = applicationContext.getSharedPreferences("recapd-tus", Context.MODE_PRIVATE)
+        val key = "tus.${job.fileFingerprint}"
+        fun exists() = verifyExists(supabaseUrl, anonKey, bearerToken, bucket, job.objectName, size)
+        if (runAttemptCount == 0 && !prefs.contains(key) && job.attemptCount == 0 || !exists()) {
+          resumeTransfer(
+            evict = { prefs.edit().remove(key).commit() },
+            exists = ::exists
+          ) {
+            val url = ensureTusUpload(supabaseUrl, anonKey, bearerToken, bucket, job.objectName,
+              job.contentType, size, job.fileFingerprint)
+            transfer(job, staged, url, anonKey, bearerToken)
+          }
+          if (!exists()) throw java.io.IOException("Storage verification pending")
+        }
+        if (!meta.has("thumbnail_path")) {
+          meta.put("thumbnail_path", generateAndUploadThumbnail(supabaseUrl, anonKey, bearerToken,
+            job.objectName, staged, job.contentType))
+        }
+        UploadManager.checkpoint(job, meta.toString(), true)
+        prefs.edit().remove(key).apply()
+      } finally {
+        staged.delete()
+      }
+    }
+    if (isStopped) throw java.util.concurrent.CancellationException()
+    UploadManager.tokenFor(job)
+    val request = Request.Builder()
+      .url("$supabaseUrl/rest/v1/media_items?on_conflict=id")
+      .header("Authorization", "Bearer $bearerToken")
+      .header("apikey", anonKey)
+      .header("Prefer", "resolution=ignore-duplicates,return=minimal")
+      .post(job.metadata.toRequestBody("application/json".toMediaTypeOrNull()))
+      .build()
+    client.newCall(request).execute().use {
+      if (!it.isSuccessful) throw UploadHttpError(it.code)
+    }
+    UploadManager.emitCompleted(job.uploadId, job.objectName, meta.optString("thumbnail_path"))
+  }
+
+  private fun transfer(job: UploadJob, staged: File, url: String, anonKey: String, token: String) {
+    val total = staged.length()
+    var offset = fetchOffset(url, anonKey, token)
+    require(offset in 0..total)
+    staged.inputStream().use { stream ->
+      stream.channel.position(offset)
+      val buf = ByteArray(inputData.getInt("chunkBytes", 1024 * 1024))
+      while (offset < total) {
+        if (isStopped) throw java.util.concurrent.CancellationException()
+        UploadManager.tokenFor(job)
+        val read = stream.read(buf, 0, minOf(buf.size.toLong(), total - offset).toInt())
+        if (read <= 0) throw java.io.EOFException()
+        val request = Request.Builder()
+          .url(url)
+          .patch(buf.toRequestBody("application/offset+octet-stream".toMediaTypeOrNull(), 0, read))
+          .header("Tus-Resumable", "1.0.0")
+          .header("Upload-Offset", offset.toString())
+          .header("Authorization", "Bearer $token")
+          .header("apikey", anonKey)
+          .build()
+        client.newCall(request).execute().use {
+          if (!it.isSuccessful) throw UploadHttpError(it.code)
+          if (it.header("Upload-Offset")?.toLongOrNull() != offset + read) throw java.io.IOException("Offset mismatch")
+        }
+        offset += read
+        UploadManager.emitProgress(job.uploadId, offset, total)
+      }
     }
   }
 
@@ -320,7 +283,7 @@ class UploadWorker(
       .build()
     val resp = client.newCall(req).execute()
     resp.use {
-      if (resp.code != 201) throw RuntimeException("TUS create ${resp.code}")
+      if (resp.code != 201) throw UploadHttpError(resp.code)
       val loc = resp.header("Location") ?: throw RuntimeException("missing Location")
       val url = if (loc.startsWith("http")) loc else "$supabaseUrl$loc"
       prefs.edit().putString("tus.$fingerprint", url).apply()
@@ -338,8 +301,7 @@ class UploadWorker(
       .build()
     val resp = client.newCall(req).execute()
     resp.use {
-      if (resp.code == 404) throw RuntimeException("tus expired (404)")
-      if (!resp.isSuccessful) throw RuntimeException("HEAD ${resp.code}")
+      if (!resp.isSuccessful) throw UploadHttpError(resp.code)
       return resp.header("Upload-Offset")?.toLongOrNull() ?: throw RuntimeException("no Upload-Offset")
     }
   }
@@ -349,31 +311,50 @@ class UploadWorker(
     anonKey: String,
     bearerToken: String,
     bucket: String,
-    objectName: String
-  ) {
+    objectName: String,
+    size: Long
+  ): Boolean {
     val encodedPath = objectName.split("/").joinToString("/") {
       java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20")
     }
     val url = "$supabaseUrl/storage/v1/object/info/$bucket/$encodedPath"
-    var lastCode = 0
-    for (attempt in 1..4) {
-      val req = Request.Builder()
-        .url(url)
-        .get()
-        .header("Authorization", "Bearer $bearerToken")
-        .header("apikey", anonKey)
-        .build()
-      client.newCall(req).execute().use { resp ->
-        if (resp.isSuccessful) return
-        lastCode = resp.code
-      }
-      Thread.sleep(attempt * 1500L)
+    val req = Request.Builder()
+      .url(url)
+      .get()
+      .header("Authorization", "Bearer $bearerToken")
+      .header("apikey", anonKey)
+      .build()
+    client.newCall(req).execute().use { resp ->
+      if (resp.code == 404) return false
+      if (resp.code == 400 && resp.peekBody(4096).string().contains("404")) return false
+      if (!resp.isSuccessful) throw UploadHttpError(resp.code)
+      val info = org.json.JSONObject(resp.body?.string() ?: "{}")
+      require(info.getJSONObject("metadata").getLong("size") == size)
+      return true
     }
-    throw RuntimeException("verify $lastCode")
   }
 
   private fun b64(s: String) = android.util.Base64.encodeToString(
     s.toByteArray(Charsets.UTF_8),
     android.util.Base64.NO_WRAP
   )
+}
+
+class UploadHttpError(val code: Int) : Exception()
+
+fun shouldRetry(error: Exception, attempts: Int): Boolean = attempts < 4 && when (error) {
+  is UploadHttpError -> error.code in listOf(408, 409, 429) || error.code in 500..599
+  is java.io.FileNotFoundException -> false
+  is java.io.IOException -> true
+  else -> false
+}
+
+fun resumeTransfer(evict: () -> Unit, exists: () -> Boolean, transfer: () -> Unit) {
+  try {
+    transfer()
+  } catch (error: UploadHttpError) {
+    if (error.code != 404 && error.code != 410) throw error
+    evict()
+    if (!exists()) transfer()
+  }
 }

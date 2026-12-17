@@ -155,7 +155,6 @@ function installListenersOnce() {
 				.single();
 			if (error) {
 				logger.error("Native upload DB insert failed", error, { uploadId, objectName });
-				await supabase.storage.from("event-photos").remove([objectName]);
 				completionHandler?.(uploadId, null, error.message ?? "DB insert failed");
 				return;
 			}
