@@ -26,6 +26,11 @@ begin
     set local role authenticated;
     if i = 1 then
       begin
+        insert into public.event_participants(event_id,user_id,role) values(album,guest,'guest');
+        raise exception 'direct guest insert accepted';
+      exception when insufficient_privilege then null;
+      end;
+      begin
         perform public.join_event_with_code('NOPE00');
         raise exception 'unknown code accepted';
       exception when no_data_found then null;
