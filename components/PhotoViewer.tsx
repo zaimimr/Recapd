@@ -192,7 +192,7 @@ function ZoomableImage({ photo, thumbnailUri, blurhash, onSingleTap }: ZoomableI
 			<Pressable onPress={handlePress} style={styles.mediaFill}>
 				{photoUri ? (
 					<Image
-						source={{ uri: photoUri }}
+						source={{ uri: photoUri, cacheKey: photo.isPending ? undefined : photo.storage_path }}
 						style={styles.mediaFill}
 						contentFit="contain"
 						cachePolicy="memory-disk"
@@ -227,7 +227,9 @@ function PhotoPage({
 }) {
 	const signedThumbnailUrl = useStorageUrl(photo.isPending ? null : photo.thumbnail_path);
 	const signedPhotoUrl = usePhotoThumbnailUrl(
-		photo.isPending || photo.media_type !== "photo" ? null : photo.storage_path
+		photo.isPending || photo.media_type !== "photo" || photo.thumbnail_path
+			? null
+			: photo.storage_path
 	);
 	const blurhash = getBlurhash(photo);
 	const thumbnailUri =

@@ -139,6 +139,13 @@ export function GridTile({
 		return signedThumbnailUrl || legacyTransformUrl;
 	})();
 	const imageUri = resolvedUri && resolvedUri !== failedUri ? resolvedUri : null;
+	const imageCacheKey = photo.isPending
+		? undefined
+		: signedThumbnailUrl
+			? (photo.thumbnail_path ?? undefined)
+			: legacyTransformPath
+				? `thumb/${legacyTransformPath}`
+				: undefined;
 
 	const arrival = useRef(new Animated.Value(photo.isPending ? 1 : 0)).current;
 	const hasArrived = useRef(false);
@@ -193,7 +200,7 @@ export function GridTile({
 						]}
 					>
 						<Image
-							source={{ uri: imageUri }}
+							source={{ uri: imageUri, cacheKey: imageCacheKey }}
 							style={[styles.media, photo.isPending && styles.pendingImage]}
 							placeholder={blurhash ? { blurhash } : undefined}
 							placeholderContentFit="cover"

@@ -104,6 +104,7 @@ describe("GridTile without a resolvable preview", () => {
 		rerender(<GridTile photo={{ ...photo }} index={0} onPhotoPress={jest.fn()} />);
 		expect(UNSAFE_queryByType("ExpoImage" as never)?.props.source).toEqual({
 			uri: "https://signed.example/thumb.jpg?v=2",
+			cacheKey: "event-1/user-1/a_thumb.jpg",
 		});
 	});
 });
