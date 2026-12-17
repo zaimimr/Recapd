@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import HostCta from "../HostCta";
 import { RECAP_MAX_TILES } from "../recap/recapLayout";
-import { renderRecap, shareRecap } from "../recap/shareRecap";
+import { RECAP_FAILED, renderRecap, shareRecap } from "../recap/shareRecap";
 import { guestSupabase } from "../supabase";
 import type { GalleryProps } from "../types";
 import UploadTray, { AddMediaButton } from "../upload/UploadTray";
@@ -85,6 +85,7 @@ export default function Gallery({
 	)}`;
 
 	const [recapBusy, setRecapBusy] = useState(false);
+	const [recapFailed, setRecapFailed] = useState(false);
 	const recapUrls = items
 		.map((item) => thumbUrls[item.id])
 		.filter((url): url is string => Boolean(url))
@@ -92,13 +93,16 @@ export default function Gallery({
 
 	const onShareRecap = async () => {
 		setRecapBusy(true);
+		setRecapFailed(false);
 		try {
-			const blob = await renderRecap({
-				title: event.title,
-				subtitle: counts,
-				thumbUrls: recapUrls,
-			});
-			await shareRecap(blob, "recap.png");
+			const blob = await renderRecap(
+				{ title: event.title, subtitle: counts, thumbUrls: recapUrls },
+				(loaded, requested) =>
+					window.confirm(`Only ${loaded} of ${requested} photos loaded. Share the recap anyway?`)
+			);
+			if (blob) await shareRecap(blob, "recap.png");
+		} catch {
+			setRecapFailed(true);
 		} finally {
 			setRecapBusy(false);
 		}
@@ -137,6 +141,14 @@ export default function Gallery({
 					</button>
 				</div>
 			</GalleryHeader>
+			{recapFailed && (
+				<p className="recap-error" role="alert">
+					{RECAP_FAILED}{" "}
+					<button type="button" className="recap-retry" onClick={onShareRecap}>
+						Try again
+					</button>
+				</p>
+			)}
 			<EventInfo event={event} />
 			<AddMediaButton onFiles={uploads.add} />
 			<UploadTray queue={uploads} />

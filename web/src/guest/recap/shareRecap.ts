@@ -24,19 +24,42 @@ function roundedClip(context: CanvasRenderingContext2D, x: number, y: number, si
 	context.clip();
 }
 
-export async function renderRecap(input: RecapInput): Promise<Blob> {
-	const canvas = document.createElement("canvas");
-	canvas.width = RECAP_WIDTH;
-	canvas.height = RECAP_HEIGHT;
-	const context = canvas.getContext("2d");
-	if (!context) throw new Error("Canvas is not supported");
+export const RECAP_FAILED = "Could not make your recap. The photos did not load.";
 
+export class RecapPhotosError extends Error {}
+
+export async function renderRecap(
+	input: RecapInput,
+	confirmPartial: (loaded: number, requested: number) => boolean
+): Promise<Blob | null> {
 	await document.fonts?.ready;
 	const [bitmaps, logo] = await Promise.all([
 		Promise.all(input.thumbUrls.map(loadBitmap)),
 		loadBitmap("/icon.png"),
 	]);
 	const photos = bitmaps.filter((bitmap): bitmap is ImageBitmap => bitmap !== null);
+	const release = () => {
+		for (const bitmap of [...photos, logo]) bitmap?.close();
+	};
+	const requested = input.thumbUrls.length;
+
+	if (requested > 0 && photos.length === 0) {
+		release();
+		throw new RecapPhotosError("No recap photos loaded");
+	}
+	if (photos.length < requested && !confirmPartial(photos.length, requested)) {
+		release();
+		return null;
+	}
+
+	const canvas = document.createElement("canvas");
+	canvas.width = RECAP_WIDTH;
+	canvas.height = RECAP_HEIGHT;
+	const context = canvas.getContext("2d");
+	if (!context) {
+		release();
+		throw new Error("Canvas is not supported");
+	}
 
 	context.fillStyle = "#0b0b12";
 	context.fillRect(0, 0, RECAP_WIDTH, RECAP_HEIGHT);
@@ -59,7 +82,11 @@ export async function renderRecap(input: RecapInput): Promise<Blob> {
 
 	context.fillStyle = "#ffffff";
 	context.font = `800 76px ${FONT}`;
-	const title = fitText(input.title, RECAP_WIDTH - 120, (value) => context.measureText(value).width);
+	const title = fitText(
+		input.title,
+		RECAP_WIDTH - 120,
+		(value) => context.measureText(value).width
+	);
 	context.fillText(title, 60, 285);
 
 	context.fillStyle = "rgba(255, 255, 255, 0.72)";
@@ -71,7 +98,17 @@ export async function renderRecap(input: RecapInput): Promise<Blob> {
 		const crop = coverCrop(photo.width, photo.height);
 		context.save();
 		roundedClip(context, tile.x, tile.y, tile.size);
-		context.drawImage(photo, crop.sx, crop.sy, crop.side, crop.side, tile.x, tile.y, tile.size, tile.size);
+		context.drawImage(
+			photo,
+			crop.sx,
+			crop.sy,
+			crop.side,
+			crop.side,
+			tile.x,
+			tile.y,
+			tile.size,
+			tile.size
+		);
 		context.restore();
 	});
 
@@ -91,7 +128,7 @@ export async function renderRecap(input: RecapInput): Promise<Blob> {
 	context.font = `500 30px ${FONT}`;
 	context.fillText("recapd.app", textX, footerY + 26);
 
-	for (const bitmap of [...photos, logo]) bitmap?.close();
+	release();
 
 	return new Promise((resolve, reject) => {
 		canvas.toBlob(
