@@ -3,6 +3,7 @@ import type { GalleryItem } from "./mediaList";
 export const SIGNED_URL_TTL_SECONDS = 60 * 60;
 export const REFRESH_BUFFER_MS = 10 * 60 * 1000;
 const TRANSFORM_CONCURRENCY = 6;
+const THUMB_RESIGN_LIMIT = 1;
 
 export const THUMBNAIL_TRANSFORM = {
 	width: 720,
@@ -48,16 +49,45 @@ export function pickThumbSource(item: Omit<ThumbInput, "id">): ThumbSource {
 	return { kind: "placeholder" };
 }
 
+export function latestOnly() {
+	let started = 0;
+	let applied = 0;
+	return () => {
+		const run = ++started;
+		return () => {
+			if (run < applied) return false;
+			applied = run;
+			return true;
+		};
+	};
+}
+
 export function createSignedUrlResolver(storage: StorageSigner, now: () => number = Date.now) {
 	const cache = new Map<string, { url: string; expiresAt: number }>();
+	const failures = new Map<string, number>();
 
-	function cached(key: string): string | null {
+	function cached(key: string, buffer = REFRESH_BUFFER_MS): string | null {
 		const entry = cache.get(key);
-		return entry && entry.expiresAt - now() > REFRESH_BUFFER_MS ? entry.url : null;
+		return entry && entry.expiresAt - now() > buffer ? entry.url : null;
 	}
 
 	function remember(key: string, url: string) {
 		cache.set(key, { url, expiresAt: now() + SIGNED_URL_TTL_SECONDS * 1000 });
+	}
+
+	const thumbKey = (path: string) => JSON.stringify(["thumbnails", path, null]);
+	const transformKey = (path: string) => JSON.stringify(["event-photos", path, "t"]);
+	const exhausted = (key: string) => (failures.get(key) ?? 0) > THUMB_RESIGN_LIMIT;
+
+	function sourceFor(item: ThumbInput): ThumbSource {
+		const stored = pickThumbSource(item);
+		const source =
+			stored.kind === "thumbnail" && exhausted(thumbKey(stored.path))
+				? pickThumbSource({ ...item, thumbnail_path: null })
+				: stored;
+		return source.kind === "transform" && exhausted(transformKey(source.path))
+			? { kind: "placeholder" }
+			: source;
 	}
 
 	async function signOne(bucket: string, path: string, options?: SignOptions) {
@@ -74,14 +104,14 @@ export function createSignedUrlResolver(storage: StorageSigner, now: () => numbe
 
 	async function thumbnails(items: ThumbInput[]): Promise<Record<string, string>> {
 		const urls: Record<string, string> = {};
-		const pending = new Map<string, string[]>();
+		const pending = new Map<string, ThumbInput[]>();
 		const transforms: ThumbInput[] = [];
 		for (const item of items) {
-			const source = pickThumbSource(item);
+			const source = sourceFor(item);
 			if (source.kind === "thumbnail") {
-				const hit = cached(JSON.stringify(["thumbnails", source.path, null]));
+				const hit = cached(thumbKey(source.path));
 				if (hit) urls[item.id] = hit;
-				else pending.set(source.path, [...(pending.get(source.path) ?? []), item.id]);
+				else pending.set(source.path, [...(pending.get(source.path) ?? []), item]);
 			} else if (source.kind === "transform") {
 				transforms.push(item);
 			}
@@ -89,11 +119,22 @@ export function createSignedUrlResolver(storage: StorageSigner, now: () => numbe
 		if (pending.size > 0) {
 			const { data } = await storage
 				.from("thumbnails")
-				.createSignedUrls([...pending.keys()], SIGNED_URL_TTL_SECONDS);
+				.createSignedUrls([...pending.keys()], SIGNED_URL_TTL_SECONDS)
+				.catch(() => ({ data: null }));
 			for (const entry of data ?? []) {
 				if (!entry.path || !entry.signedUrl) continue;
-				remember(JSON.stringify(["thumbnails", entry.path, null]), entry.signedUrl);
-				for (const id of pending.get(entry.path) ?? []) urls[id] = entry.signedUrl;
+				remember(thumbKey(entry.path), entry.signedUrl);
+				for (const item of pending.get(entry.path) ?? []) urls[item.id] = entry.signedUrl;
+				pending.delete(entry.path);
+			}
+			for (const [path, waiting] of pending) {
+				const valid = cached(thumbKey(path), 0);
+				for (const item of waiting) {
+					if (valid) urls[item.id] = valid;
+					else if (pickThumbSource({ ...item, thumbnail_path: null }).kind === "transform") {
+						transforms.push(item);
+					}
+				}
 			}
 		}
 		let next = 0;
@@ -102,7 +143,7 @@ export function createSignedUrlResolver(storage: StorageSigner, now: () => numbe
 				const item = transforms[next++];
 				const url = await signOne("event-photos", item.storage_path, {
 					transform: THUMBNAIL_TRANSFORM,
-				}).catch(() => null);
+				}).catch(() => cached(transformKey(item.storage_path), 0));
 				if (url) urls[item.id] = url;
 			}
 		};
@@ -112,11 +153,24 @@ export function createSignedUrlResolver(storage: StorageSigner, now: () => numbe
 		return urls;
 	}
 
+	async function retryThumbnail(item: ThumbInput, failedUrl: string): Promise<string | null> {
+		const source = sourceFor(item);
+		if (source.kind !== "placeholder") {
+			const key = source.kind === "thumbnail" ? thumbKey(source.path) : transformKey(source.path);
+			if (cache.get(key)?.url === failedUrl) {
+				cache.delete(key);
+				failures.set(key, (failures.get(key) ?? 0) + 1);
+			}
+		}
+		const url = (await thumbnails([item]))[item.id] ?? null;
+		return url === failedUrl ? null : url;
+	}
+
 	function original(path: string): Promise<string> {
 		return signOne("event-photos", path);
 	}
 
-	return { thumbnails, original };
+	return { thumbnails, retryThumbnail, original };
 }
 
 export type SignedUrlResolver = ReturnType<typeof createSignedUrlResolver>;

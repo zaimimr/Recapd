@@ -9,7 +9,7 @@ import { useUploadQueue } from "../upload/useUploadQueue";
 import EventInfo from "./EventInfo";
 import MediaGrid, { GalleryHeader } from "./MediaGrid";
 import { countLabel, type GalleryItem } from "./mediaList";
-import { createSignedUrlResolver, type StorageSigner } from "./signedUrls";
+import { createSignedUrlResolver, latestOnly, type StorageSigner } from "./signedUrls";
 import { useEventMedia } from "./useEventMedia";
 import Viewer from "./Viewer";
 import "./gallery.css";
@@ -56,11 +56,13 @@ export default function Gallery({
 
 	useEffect(() => {
 		let cancelled = false;
+		const begin = latestOnly();
 		const refresh = () => {
+			const isLatest = begin();
 			resolver
 				.thumbnails(items)
 				.then((urls) => {
-					if (!cancelled) setThumbUrls((current) => ({ ...current, ...urls }));
+					if (!cancelled && isLatest()) setThumbUrls(urls);
 				})
 				.catch(() => undefined);
 		};
@@ -71,6 +73,22 @@ export default function Gallery({
 			clearInterval(timer);
 		};
 	}, [items, resolver]);
+
+	const onThumbError = useCallback(
+		(item: GalleryItem, failedUrl: string) => {
+			resolver
+				.retryThumbnail(item, failedUrl)
+				.then((url) => {
+					setThumbUrls((current) => {
+						if (current[item.id] !== failedUrl) return current;
+						const { [item.id]: _failed, ...rest } = current;
+						return url ? { ...rest, [item.id]: url } : rest;
+					});
+				})
+				.catch(() => undefined);
+		},
+		[resolver]
+	);
 
 	const found = open ? items.findIndex((item) => item.id === open.id) : -1;
 	const viewerIndex =
@@ -159,6 +177,7 @@ export default function Gallery({
 				emptyBody="Add yours and they show up here for everyone."
 				onOpen={(item, index) => setOpen({ id: item.id, index })}
 				onRetry={() => void reload()}
+				onImageError={onThumbError}
 			/>
 			{items.length > 0 && <HostCta placement="gallery" />}
 			{viewerIndex >= 0 && (

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GalleryItem } from "../mediaList";
 import {
 	createSignedUrlResolver,
+	latestOnly,
 	pickThumbSource,
 	REFRESH_BUFFER_MS,
 	SIGNED_URL_TTL_SECONDS,
@@ -177,7 +178,7 @@ describe("createSignedUrlResolver", () => {
 		expect(second).toBe(first);
 	});
 
-	it("leaves out thumbnails the batch could not sign", async () => {
+	it("leaves out thumbnails the batch could not sign when no transform can stand in", async () => {
 		const fake = fakeStorage();
 		fake.batch.mockResolvedValueOnce({
 			data: [
@@ -189,8 +190,107 @@ describe("createSignedUrlResolver", () => {
 		const resolver = createSignedUrlResolver(fake.storage, () => 0);
 		const urls = await resolver.thumbnails([
 			item({ id: "a", thumbnail_path: "e/u/a_thumb.jpg" }),
-			item({ id: "b", thumbnail_path: "e/u/b_thumb.jpg" }),
+			item({
+				id: "b",
+				media_type: "video",
+				storage_path: "e/u/b.mov",
+				thumbnail_path: "e/u/b_thumb.jpg",
+			}),
 		]);
 		expect(urls).toEqual({ a: "https://t/a" });
+		expect(fake.single).not.toHaveBeenCalled();
+	});
+
+	it("signs a photo transform when the batch omits its stored thumbnail", async () => {
+		const fake = fakeStorage();
+		fake.batch.mockResolvedValueOnce({ data: [], error: null });
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const urls = await resolver.thumbnails([item()]);
+		expect(urls).toEqual({ a: "https://o/e/u/1_a.jpg?n=1" });
+		expect(fake.single).toHaveBeenCalledWith("e/u/1_a.jpg", SIGNED_URL_TTL_SECONDS, {
+			transform: THUMBNAIL_TRANSFORM,
+		});
+	});
+
+	it("keeps a url that has not expired when a refresh cannot sign it again", async () => {
+		const fake = fakeStorage();
+		let time = 0;
+		const resolver = createSignedUrlResolver(fake.storage, () => time);
+		const video = item({ media_type: "video", storage_path: "e/u/1_a.mov" });
+		const first = await resolver.thumbnails([video]);
+		time = SIGNED_URL_TTL_SECONDS * 1000 - REFRESH_BUFFER_MS + 1;
+		fake.batch.mockRejectedValueOnce(new Error("offline"));
+		expect(await resolver.thumbnails([video])).toEqual(first);
+	});
+
+	it("drops an expired url when a refresh cannot sign it again", async () => {
+		const fake = fakeStorage();
+		let time = 0;
+		const resolver = createSignedUrlResolver(fake.storage, () => time);
+		const video = item({ media_type: "video", storage_path: "e/u/1_a.mov" });
+		await resolver.thumbnails([video]);
+		time = SIGNED_URL_TTL_SECONDS * 1000 + 1;
+		fake.batch.mockResolvedValueOnce({ data: [], error: null });
+		expect(await resolver.thumbnails([video])).toEqual({});
+	});
+
+	it("re-signs a failed thumbnail once, then falls back to the photo transform", async () => {
+		const fake = fakeStorage();
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const first = (await resolver.thumbnails([item()])).a;
+		const second = await resolver.retryThumbnail(item(), first);
+		expect(second).toBe("https://t/e/u/1_a_thumb.jpg?n=2");
+		const third = await resolver.retryThumbnail(item(), second!);
+		expect(third).toBe("https://o/e/u/1_a.jpg?n=1");
+		expect(await resolver.thumbnails([item()])).toEqual({ a: third });
+	});
+
+	it("stops at a placeholder once the transform has also failed twice", async () => {
+		const fake = fakeStorage();
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const photo = item({ thumbnail_path: null });
+		const first = (await resolver.thumbnails([photo])).a;
+		const second = await resolver.retryThumbnail(photo, first);
+		expect(second).toBe("https://o/e/u/1_a.jpg?n=2");
+		expect(await resolver.retryThumbnail(photo, second!)).toBeNull();
+		expect(await resolver.thumbnails([photo])).toEqual({});
+		expect(fake.single).toHaveBeenCalledTimes(2);
+	});
+
+	it("gives a failed video thumbnail one re-sign and then a placeholder", async () => {
+		const fake = fakeStorage();
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const video = item({ media_type: "video", storage_path: "e/u/1_a.mov" });
+		const first = (await resolver.thumbnails([video])).a;
+		const second = await resolver.retryThumbnail(video, first);
+		expect(second).not.toBe(first);
+		expect(await resolver.retryThumbnail(video, second!)).toBeNull();
+		expect(fake.single).not.toHaveBeenCalled();
+	});
+
+	it("ignores a failure report for a url that is no longer current", async () => {
+		const fake = fakeStorage();
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const current = (await resolver.thumbnails([item()])).a;
+		expect(await resolver.retryThumbnail(item(), "https://t/old")).toBe(current);
+		expect(fake.batch).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("latestOnly", () => {
+	it("rejects an older refresh that completes after a newer one", () => {
+		const begin = latestOnly();
+		const older = begin();
+		const newer = begin();
+		expect(newer()).toBe(true);
+		expect(older()).toBe(false);
+	});
+
+	it("accepts refreshes that complete in order", () => {
+		const begin = latestOnly();
+		const older = begin();
+		const newer = begin();
+		expect(older()).toBe(true);
+		expect(newer()).toBe(true);
 	});
 });

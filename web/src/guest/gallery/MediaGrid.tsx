@@ -31,11 +31,13 @@ function Tile({
 	url,
 	protect,
 	onOpen,
+	onImageError,
 }: {
 	item: GridItem;
 	url: string | undefined;
 	protect: boolean;
 	onOpen: () => void;
+	onImageError?: (url: string) => void;
 }) {
 	const [failedUrl, setFailedUrl] = useState<string | null>(null);
 	const video = item.media_type === "video";
@@ -57,7 +59,10 @@ function Tile({
 						loading="lazy"
 						decoding="async"
 						draggable={protect ? false : undefined}
-						onError={() => setFailedUrl(url ?? null)}
+						onError={() => {
+							setFailedUrl(url ?? null);
+							if (url) onImageError?.(url);
+						}}
 					/>
 				) : (
 					<span className="gallery-placeholder">
@@ -110,6 +115,7 @@ export default function MediaGrid<T extends GridItem>({
 	protect = false,
 	onOpen,
 	onRetry,
+	onImageError,
 }: {
 	status: GridStatus;
 	items: T[];
@@ -118,6 +124,7 @@ export default function MediaGrid<T extends GridItem>({
 	protect?: boolean;
 	onOpen: (item: T, index: number) => void;
 	onRetry: () => void;
+	onImageError?: (item: T, url: string) => void;
 }) {
 	if (status === "loading") {
 		return (
@@ -155,6 +162,7 @@ export default function MediaGrid<T extends GridItem>({
 					url={thumbUrls[item.id]}
 					protect={protect}
 					onOpen={() => onOpen(item, index)}
+					onImageError={onImageError && ((url) => onImageError(item, url))}
 				/>
 			))}
 		</ul>
