@@ -438,12 +438,29 @@ export default function EventScreen() {
 		);
 	}
 
-	async function handleDownloadAll() {
+	function handleDownloadAll() {
 		if (mediaItems.length === 0 || downloadingAll) return;
 
+		const othersMedia = mediaItems.filter((p) => p.uploaded_by_user_id !== user?.id);
+		if (othersMedia.length === 0 || othersMedia.length === mediaItems.length) {
+			void runSaveAll(mediaItems);
+			return;
+		}
+
+		Alert.alert("Save all to camera roll", undefined, [
+			{ text: `Everything (${mediaItems.length})`, onPress: () => void runSaveAll(mediaItems) },
+			{
+				text: `Skip my uploads (${othersMedia.length})`,
+				onPress: () => void runSaveAll(othersMedia),
+			},
+			{ text: "Cancel", style: "cancel" },
+		]);
+	}
+
+	async function runSaveAll(items: typeof mediaItems) {
 		setDownloadingAll(true);
 		try {
-			await saveAllToCameraRoll();
+			await saveAllToCameraRoll(items);
 		} catch (error) {
 			logger.error("Bulk save failed before finishing", error, { eventId: id });
 			Alert.alert("Couldn't Save", "Something went wrong. Please try again.");
@@ -459,23 +476,15 @@ export default function EventScreen() {
 		]);
 	}
 
-	async function saveAllToCameraRoll() {
-		// Only download media from other users (not my own uploads)
-		const othersMedia = mediaItems.filter((p) => p.uploaded_by_user_id !== user?.id);
-
-		if (othersMedia.length === 0) {
-			Alert.alert("No Media to Download", "There is no media from other guests to download");
-			return;
-		}
-
+	async function saveAllToCameraRoll(items: typeof mediaItems) {
 		const downloadedIds = await getDownloadedPhotoIds();
-		const mediaToDownload = othersMedia.filter((p) => !downloadedIds.has(p.id));
-		const skippedCount = othersMedia.length - mediaToDownload.length;
+		const mediaToDownload = items.filter((p) => !downloadedIds.has(p.id));
+		const skippedCount = items.length - mediaToDownload.length;
 
 		if (mediaToDownload.length === 0) {
 			Alert.alert(
 				"Already Downloaded",
-				`All ${othersMedia.length} media items from other guests are already in your camera roll`
+				`All ${items.length} media items are already in your camera roll`
 			);
 			return;
 		}
