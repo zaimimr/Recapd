@@ -85,8 +85,31 @@ export function createLoadBuffer() {
 			pending = null;
 			return changes.reduce(applyMediaChange, fetched);
 		},
+		preview(fetched: GalleryItem[]): GalleryItem[] {
+			return (pending ?? []).reduce(applyMediaChange, fetched);
+		},
 		cancel() {
 			pending = null;
 		},
 	};
+}
+
+export type MediaPage = { rows: GalleryItem[]; total: number | null };
+
+export async function fetchAllPages(
+	fetchPage: (from: number) => Promise<MediaPage>,
+	onPartial?: (items: GalleryItem[]) => void
+): Promise<GalleryItem[]> {
+	const byId = new Map<string, GalleryItem>();
+	let total: number | null = null;
+	let from = 0;
+	for (;;) {
+		const page = await fetchPage(from);
+		total = page.total ?? total;
+		for (const row of page.rows) byId.set(row.id, row);
+		from += page.rows.length;
+		if (page.rows.length === 0 || (total !== null && from >= total)) break;
+		onPartial?.(sortNewestFirst([...byId.values()]));
+	}
+	return sortNewestFirst([...byId.values()]);
 }

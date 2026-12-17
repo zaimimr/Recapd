@@ -3,23 +3,31 @@ import { guestSupabase } from "../supabase";
 import {
 	applyMediaChange,
 	createLoadBuffer,
+	fetchAllPages,
 	type GalleryItem,
 	type MediaChange,
-	sortNewestFirst,
+	type MediaPage,
 } from "./mediaList";
 
 type LoadStatus = "loading" | "ready" | "error";
 
-async function fetchMedia(eventId: string): Promise<GalleryItem[]> {
-	const { data, error } = await guestSupabase
+const PAGE_SIZE = 1000;
+
+async function fetchMediaPage(eventId: string, from: number): Promise<MediaPage> {
+	const { data, error, count } = await guestSupabase
 		.from("media_items")
-		.select("*, uploader:users!uploaded_by_user_id(display_name)")
+		.select(
+			"*, uploader:users!uploaded_by_user_id(display_name)",
+			from === 0 ? { count: "exact" } : undefined
+		)
 		.eq("event_id", eventId)
 		.eq("visibility", "shared")
 		.is("deleted_at", null)
-		.order("captured_at", { ascending: false });
+		.order("captured_at", { ascending: false })
+		.order("id", { ascending: true })
+		.range(from, from + PAGE_SIZE - 1);
 	if (error) throw error;
-	return sortNewestFirst((data ?? []) as GalleryItem[]);
+	return { rows: (data ?? []) as GalleryItem[], total: count };
 }
 
 async function fetchParticipantCount(eventId: string): Promise<number> {
@@ -43,6 +51,8 @@ async function fetchUploaderName(userId: string): Promise<string | null> {
 export function useEventMedia(eventId: string, initialParticipantCount: number) {
 	const [items, setItems] = useState<GalleryItem[]>([]);
 	const [status, setStatus] = useState<LoadStatus>("loading");
+	const [complete, setComplete] = useState(false);
+	const loaded = useRef(false);
 	const [participantCount, setParticipantCount] = useState(initialParticipantCount);
 	const names = useRef(new Map<string, string>());
 	const loadSeq = useRef(0);
@@ -66,16 +76,25 @@ export function useEventMedia(eventId: string, initialParticipantCount: number) 
 		const seq = ++loadSeq.current;
 		buffer.current.begin();
 		try {
-			const fetched = await fetchMedia(eventId);
+			const fetched = await fetchAllPages(
+				(from) => fetchMediaPage(eventId, from),
+				(partial) => {
+					if (seq !== loadSeq.current || loaded.current) return;
+					setItems(buffer.current.preview(partial));
+					setStatus("ready");
+				}
+			);
 			if (seq !== loadSeq.current) return;
 			rememberNames(fetched);
 			const list = buffer.current.finish(fetched);
+			loaded.current = true;
 			setItems(list);
 			setStatus("ready");
+			setComplete(true);
 		} catch {
 			if (seq !== loadSeq.current) return;
 			buffer.current.cancel();
-			setStatus((current) => (current === "ready" ? current : "error"));
+			if (!loaded.current) setStatus("error");
 		}
 		refreshCount();
 	}, [eventId, rememberNames, refreshCount]);
@@ -200,5 +219,5 @@ export function useEventMedia(eventId: string, initialParticipantCount: number) 
 		[apply]
 	);
 
-	return { items, status, participantCount, reload: load, remove };
+	return { items, status, complete, participantCount, reload: load, remove };
 }

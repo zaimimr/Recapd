@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	applyMediaChange,
 	countLabel,
 	createLoadBuffer,
+	fetchAllPages,
 	formatDuration,
 	type GalleryItem,
 	sortNewestFirst,
@@ -170,5 +171,62 @@ describe("createLoadBuffer", () => {
 		buffer.record({ type: "DELETE", id: "a" });
 		buffer.begin();
 		expect(buffer.finish([item({ id: "a" })])).toHaveLength(1);
+	});
+});
+
+describe("createLoadBuffer preview", () => {
+	it("applies pending changes to a partial snapshot and keeps them for the finish", () => {
+		const buffer = createLoadBuffer();
+		buffer.begin();
+		buffer.record({ type: "DELETE", id: "gone" });
+		expect(buffer.preview([item({ id: "gone" }), item({ id: "kept" })])).toHaveLength(1);
+		expect(buffer.finish([item({ id: "gone" }), item({ id: "kept" })])).toHaveLength(1);
+	});
+});
+
+describe("fetchAllPages", () => {
+	const rows = Array.from({ length: 2500 }, (_, index) =>
+		item({ id: `id-${String(index).padStart(4, "0")}` })
+	);
+	const pageOf =
+		(source: GalleryItem[], cap: number, withTotal = true) =>
+		async (from: number) => ({
+			rows: source.slice(from, from + cap),
+			total: withTotal && from === 0 ? source.length : null,
+		});
+
+	it("collects every item of an album larger than one response with tied timestamps", async () => {
+		const fetchPage = vi.fn(pageOf(rows, 1000));
+		const all = await fetchAllPages(fetchPage);
+		expect(all.map((entry) => entry.id)).toEqual(rows.map((entry) => entry.id));
+		expect(fetchPage.mock.calls.map(([from]) => from)).toEqual([0, 1000, 2000]);
+	});
+
+	it("keeps going when the server returns fewer rows than asked for", async () => {
+		expect(await fetchAllPages(pageOf(rows, 300))).toHaveLength(2500);
+	});
+
+	it("reads until an empty page when no total is known", async () => {
+		expect(await fetchAllPages(pageOf(rows, 1000, false))).toHaveLength(2500);
+	});
+
+	it("drops a row that shows up on two pages", async () => {
+		const shifted = async (from: number) => ({
+			rows: from === 0 ? rows.slice(0, 3) : from === 3 ? rows.slice(2, 4) : [],
+			total: null,
+		});
+		expect((await fetchAllPages(shifted)).map((entry) => entry.id)).toEqual(
+			rows.slice(0, 4).map((entry) => entry.id)
+		);
+	});
+
+	it("reports the growing sorted list before the last page", async () => {
+		const sizes: number[] = [];
+		await fetchAllPages(pageOf(rows, 1000), (partial) => sizes.push(partial.length));
+		expect(sizes).toEqual([1000, 2000]);
+	});
+
+	it("returns an empty album", async () => {
+		expect(await fetchAllPages(pageOf([], 1000))).toEqual([]);
 	});
 });

@@ -132,14 +132,14 @@ export default function Gallery({
 				title={event.title}
 				startsAt={event.starts_at}
 				timezone={event.timezone}
-				counts={media.status === "loading" ? " " : counts}
+				counts={media.complete ? counts : " "}
 			>
 				<div className="gallery-actions">
 					<button
 						type="button"
 						className="gallery-download"
 						onClick={onShareRecap}
-						disabled={recapUrls.length === 0 || recapBusy}
+						disabled={recapUrls.length === 0 || recapBusy || !media.complete}
 					>
 						<svg viewBox="0 0 24 24" aria-hidden="true">
 							<path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 13v6h14v-6" />
@@ -150,7 +150,7 @@ export default function Gallery({
 						type="button"
 						className="gallery-download"
 						onClick={() => onDownloadAll?.(items)}
-						disabled={items.length === 0}
+						disabled={items.length === 0 || !media.complete}
 					>
 						<svg viewBox="0 0 24 24" aria-hidden="true">
 							<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14" />
