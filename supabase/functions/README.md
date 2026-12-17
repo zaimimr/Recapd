@@ -19,7 +19,7 @@ Each batch reads up to 100 remaining keys under the event UUID in storage. Faile
 supabase login
 
 # Link to your project
-supabase link --project-ref zfrpwfuihfpoqyexbwng
+supabase link --project-ref YOUR_PROJECT_REF
 
 # Deploy functions
 supabase functions deploy cleanup-orphaned-storage
@@ -28,16 +28,19 @@ supabase functions deploy cleanup-expired-events
 
 ## Setting up Cron Jobs
 
-In your Supabase dashboard, go to **Database > Extensions** and enable `pg_cron`.
+In your Supabase dashboard, go to **Database > Extensions** and enable `pg_cron` and `pg_net`.
 
-Then run the latest secure cron migration. It expects two Vault secrets:
+The scheduled jobs call `public.invoke_scheduled_function`, which reads the destination from Vault. It needs three secrets in each environment:
 
 ```sql
+SELECT vault.create_secret('https://YOUR_PROJECT_REF.supabase.co', 'project_url');
 SELECT vault.create_secret('YOUR_ANON_JWT_KEY', 'anon_key');
 SELECT vault.create_secret('YOUR_RANDOM_CRON_SECRET', 'cron_secret');
 ```
 
-After that, apply [`supabase/migrations/20260330_rotate_cron_jobs_to_secret_header.sql`](../migrations/20260330_rotate_cron_jobs_to_secret_header.sql).
+Set `CRON_SECRET` to the same value as `cron_secret` in each protected Edge Function environment.
+
+The jobs are created by [`supabase/migrations/20261217001900_cron_jobs_use_project_url.sql`](../migrations/20261217001900_cron_jobs_use_project_url.sql). Until all three secrets exist, each run logs a warning and sends nothing.
 
 ## Manual Invocation
 
@@ -49,7 +52,7 @@ supabase functions invoke cleanup-expired-events
 supabase functions invoke cleanup-orphaned-storage
 
 # Via curl
-curl -X POST 'https://zfrpwfuihfpoqyexbwng.supabase.co/functions/v1/cleanup-expired-events' \
+curl -X POST 'https://YOUR_PROJECT_REF.supabase.co/functions/v1/cleanup-expired-events' \
   -H 'Authorization: Bearer YOUR_ANON_KEY' \
   -H 'x-cron-secret: YOUR_CRON_SECRET' \
   -H 'Content-Type: application/json'
