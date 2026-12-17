@@ -37,6 +37,24 @@ class UploadRecoveryTest {
     }
   }
 
+  @Test fun quarantineUnreadableQueue() {
+    val folder = java.nio.file.Files.createTempDirectory("queue").toFile()
+    try {
+      val file = File(folder, "queue.json")
+      file.writeText("[{")
+      var reported = 0
+      assertTrue(restoreJobs(file) { reported++ }.isEmpty())
+      assertEquals(1, reported)
+      assertFalse(file.exists())
+      assertEquals("[{", File(folder, "queue.json.corrupt").readText())
+      writeJobs(file, listOf(job(2)))
+      assertEquals(job(2), restoreJobs(file) { reported++ }.values.single())
+      assertEquals(1, reported)
+    } finally {
+      folder.deleteRecursively()
+    }
+  }
+
   @Test fun refillEverySlot() {
     val queue = (1..24).map(::job).toMutableList()
     queue.add(job(25).copy(owner = "other"))

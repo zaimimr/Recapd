@@ -50,14 +50,10 @@ object UploadManager {
   private fun initialize(ctx: Context) {
     if (context != null) return
     context = ctx.applicationContext
-    try {
-      queue.putAll(readJobs(queueFile()))
-      queue.values.filter { it.status == JobStatus.SYNCING }.forEach { restored.add(it.uploadId) }
-    } catch (error: Exception) {
-      context = null
-      android.util.Log.e("recapd-uploader", "Cannot restore queue: ${error.javaClass.simpleName}")
-      throw IllegalStateException("Cannot restore upload queue")
-    }
+    queue.putAll(restoreJobs(queueFile()) {
+      android.util.Log.e("recapd-uploader", "Quarantined unreadable queue: ${it.javaClass.simpleName}")
+    })
+    queue.values.filter { it.status == JobStatus.SYNCING }.forEach { restored.add(it.uploadId) }
   }
 
   @Synchronized fun attach(ctx: Context, mod: Module) {
@@ -409,6 +405,16 @@ fun readJobs(file: File): Map<String, UploadJob> {
   return (0 until data.length()).map {
     requireNotNull(UploadJob.fromJson(data.getJSONObject(it)))
   }.associateBy { it.uploadId }.also { require(it.size == data.length()) }
+}
+
+fun restoreJobs(file: File, report: (Exception) -> Unit): Map<String, UploadJob> = try {
+  readJobs(file)
+} catch (error: Exception) {
+  report(error)
+  val quarantine = File(file.parentFile, file.name + ".corrupt")
+  quarantine.delete()
+  if (!file.renameTo(quarantine)) file.delete()
+  emptyMap()
 }
 
 fun availableJobs(jobs: Collection<UploadJob>, owner: String, photos: Int, videos: Int): List<UploadJob> {
