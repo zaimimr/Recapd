@@ -52,3 +52,13 @@ describe("shouldDropSentryEvent", () => {
 		expect(shouldDropSentryEvent(eventWith("Upload failed: 500"))).toBe(false);
 	});
 });
+
+it("drops invitation data in breadcrumbs and errors", () => {
+	expect(
+		shouldDropSentryEvent({
+			...eventWith("lookup"),
+			breadcrumbs: [{ data: { join_code: "X4Y5Z6" } }],
+		})
+	).toBe(true);
+	expect(shouldDropSentryEvent(eventWith("https://recapd.app/join/X4Y5Z6"))).toBe(true);
+});

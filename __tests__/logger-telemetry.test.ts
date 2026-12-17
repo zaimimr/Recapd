@@ -167,3 +167,31 @@ describe("lib/logger telemetry", () => {
 		expect(mockAsyncStorage.setItem).toHaveBeenLastCalledWith("recapd.telemetry.queue.v2", "[]");
 	});
 });
+
+it("does not persist or upload invite values from routes, context or old errors", async () => {
+	jest.resetModules();
+	jest.clearAllMocks();
+	mockAsyncStorage.getItem.mockResolvedValue(
+		JSON.stringify([
+			{
+				id: "old",
+				message: "Fetch event by code error",
+				metadata: { joinCode: "X4Y5Z6", error: { message: "X4Y5Z6" } },
+			},
+		])
+	);
+	mockGetSession.mockResolvedValue({ data: { session: { user: { id: "auth" } } } });
+	mockInsert.mockResolvedValue({ error: null });
+	const { traceScreen, traceEvent, flushTelemetryQueue, setTelemetryContext } = loadLogger();
+	setTelemetryContext({ userId: "user" });
+	await flushTelemetryQueue(true);
+	traceScreen("/join/X4Y5Z6?code=X4Y5Z6");
+	traceEvent("lookup", {
+		joinCode: "X4Y5Z6",
+		nested: { code: "X4Y5Z6", join_code_input: "X4Y5Z6" },
+	});
+	await flushTelemetryQueue(true);
+	expect(JSON.stringify(mockAsyncStorage.setItem.mock.calls)).not.toContain("X4Y5Z6");
+	expect(JSON.stringify(mockInsert.mock.calls)).not.toContain("X4Y5Z6");
+	expect(JSON.stringify(mockInsert.mock.calls)).toContain("lookup");
+});

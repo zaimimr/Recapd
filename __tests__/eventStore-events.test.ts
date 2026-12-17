@@ -249,6 +249,17 @@ describe("host creates a new event", () => {
 });
 
 describe("looking up an event by join code", () => {
+	test("does not pass invite values or a raw lookup error to diagnostics", async () => {
+		const { logger } = require("@/lib/logger");
+		const spy = jest.spyOn(logger, "error").mockImplementation(() => {});
+		try {
+			supabase.rpc.mockRejectedValueOnce(new Error("Unknown code X4Y5Z6"));
+			expect(await useEventStore.getState().fetchEventByCode("X4Y5Z6")).toBeNull();
+			expect(spy).toHaveBeenCalledWith("Fetch event by code error");
+		} finally {
+			spy.mockRestore();
+		}
+	});
 	test("returns the event with participant count and host pro status", async () => {
 		supabase.rpc.mockResolvedValue({
 			data: [

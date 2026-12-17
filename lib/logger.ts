@@ -1,5 +1,6 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
+import { containsInvite } from "@/lib/telemetryPrivacy";
 
 import type { Database, Json } from "@/types/database";
 
@@ -99,6 +100,7 @@ function createId(): string {
 
 export function normalizeRoute(route: string): string {
 	return route
+		.split(/[?#]/, 1)[0]
 		.split("/")
 		.map((segment) => {
 			if (!segment) return segment;
@@ -143,7 +145,10 @@ function sanitizeValue(value: unknown, key?: string, depth: number = 0): Json | 
 		return "[max-depth]";
 	}
 
-	if (key && /token|secret|authorization|password|session|jwt|push/i.test(key)) {
+	if (
+		key &&
+		/token|secret|authorization|password|session|jwt|push|^(?:join_?)?code(?:_input)?$/i.test(key)
+	) {
 		return "[redacted]";
 	}
 
@@ -229,7 +234,10 @@ async function hydrateTelemetryQueue(): Promise<void> {
 
 			const parsed = JSON.parse(raw) as TelemetryQueueEvent[];
 			if (Array.isArray(parsed)) {
-				telemetryQueue = parsed.slice(-TELEMETRY_QUEUE_LIMIT);
+				telemetryQueue = parsed
+					.slice(-TELEMETRY_QUEUE_LIMIT)
+					.filter((event) => !containsInvite(event));
+				if (telemetryQueue.length !== parsed.length) await persistTelemetryQueue();
 			}
 		} catch {
 			telemetryQueue = [];
@@ -296,6 +304,7 @@ function enqueueTelemetryEvent(event: Omit<TelemetryQueueEvent, "id" | "occurred
 		metadata: event.metadata ?? {},
 	};
 
+	if (containsInvite(nextEvent)) return;
 	telemetryQueue = [...telemetryQueue.slice(-(TELEMETRY_QUEUE_LIMIT - 1)), nextEvent];
 	void persistTelemetryQueue();
 

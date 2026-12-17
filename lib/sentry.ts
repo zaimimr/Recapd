@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/react-native";
 import Constants from "expo-constants";
+import { containsInvite } from "@/lib/telemetryPrivacy";
 
 type SentryExtra = {
 	sentryDsn?: string;
@@ -27,6 +28,7 @@ const NOISE_MESSAGE_PATTERNS: RegExp[] = [
 const EMPTY_MESSAGE_VALUES = new Set(["", "[Filtered]", "No error message"]);
 
 export function shouldDropSentryEvent(event: Sentry.Event): boolean {
+	if (containsInvite(event)) return true;
 	const candidates = [
 		event.exception?.values?.[0]?.value,
 		event.message,
@@ -59,6 +61,12 @@ export function initSentry(): void {
 		tracesSampleRate: isDev ? 1.0 : 0.2,
 		maxBreadcrumbs: 100,
 		integrations: [navigationIntegration],
+		beforeBreadcrumb(crumb) {
+			return containsInvite(crumb) ? null : crumb;
+		},
+		beforeSendTransaction(event) {
+			return containsInvite(event) ? null : event;
+		},
 		beforeSend(event) {
 			if (shouldDropSentryEvent(event)) {
 				return null;

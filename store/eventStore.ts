@@ -562,8 +562,8 @@ export const useEventStore = create<EventState>((set, get) => {
 				};
 				set({ isLoading: false });
 				return eventWithCount;
-			} catch (error) {
-				logger.error("Fetch event by code error", error, { joinCode });
+			} catch {
+				logger.error("Fetch event by code error");
 				set({ error: "Failed to find event", isLoading: false });
 				return null;
 			}

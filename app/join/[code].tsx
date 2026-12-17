@@ -61,8 +61,8 @@ export default function JoinByCodeScreen() {
 					if (event) {
 						setEventPreview(event);
 					}
-				} catch (error) {
-					logger.error("Event lookup failed", error, { code });
+				} catch {
+					logger.error("Event lookup failed");
 					setLookupDone(true);
 				}
 			}
