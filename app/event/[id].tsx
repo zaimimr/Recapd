@@ -33,6 +33,7 @@ import {
 import Gradient from "@/components/ui/Gradient";
 import Icon from "@/components/ui/Icon";
 import { CONTENT_MAX_WIDTH, radius, shadow, space, theme, type } from "@/constants/theme";
+import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
 import { checkDiskBudget, formatBytes } from "@/lib/diskSpace";
 import {
 	DELETION_DELAY_DAYS,
@@ -41,7 +42,7 @@ import {
 } from "@/lib/eventDeletion";
 import { getEventStatus } from "@/lib/eventStatus";
 import { logger } from "@/lib/logger";
-import { captureWithCamera, saveToLibrary } from "@/lib/mediaLibrary";
+import { captureWithCamera } from "@/lib/mediaLibrary";
 import { markNotificationPromptSeen, shouldShowNotificationPrompt } from "@/lib/notificationPrompt";
 import { registerForPushNotifications, savePushToken } from "@/lib/notifications";
 import { openSystemSettings, requestCameraAccess } from "@/lib/permissions";
@@ -53,12 +54,8 @@ import {
 import {
 	classifyDownloadError,
 	type DownloadFailureReason,
-	deleteCachedDownload,
 	describeDownloadFailure,
-	downloadPhoto,
 	getDownloadedPhotoIds,
-	getDownloadFileName,
-	markPhotoDownloaded,
 } from "@/lib/storage";
 import { formatLocalizedDate, formatLocalizedTimeRange } from "@/lib/utils";
 import { useAuthStore } from "@/store/authStore";
@@ -502,21 +499,12 @@ export default function EventScreen() {
 			setDownloadProgress({ current: i + 1, total: mediaToDownload.length });
 
 			try {
-				const localUri = await downloadPhoto(
-					media.storage_path,
-					getDownloadFileName(media.id, media.storage_path, media.media_type)
-				);
-				try {
-					const asset = await saveToLibrary(localUri);
-					if (asset) {
-						await markPhotoDownloaded(media.id);
-						successCount++;
-					} else {
-						failureCount++;
-						failureReasons.add("unknown");
-					}
-				} finally {
-					await deleteCachedDownload(localUri);
+				const saved = await saveMediaToCameraRoll(media);
+				if (saved) {
+					successCount++;
+				} else {
+					failureCount++;
+					failureReasons.add("unknown");
 				}
 			} catch (error) {
 				failureCount++;

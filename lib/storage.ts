@@ -1103,12 +1103,21 @@ export async function isPhotoDownloaded(mediaItemId: string): Promise<boolean> {
 	return downloadedIds.includes(mediaItemId);
 }
 
-export async function markPhotoDownloaded(mediaItemId: string): Promise<void> {
-	const downloadedIds = await readDownloadedIds();
-	if (!downloadedIds.includes(mediaItemId)) {
-		downloadedIds.push(mediaItemId);
-		await AsyncStorage.setItem(DOWNLOADED_PHOTOS_KEY, JSON.stringify(downloadedIds));
-	}
+let downloadedIdsWrite: Promise<void> = Promise.resolve();
+
+export function markPhotoDownloaded(mediaItemId: string): Promise<void> {
+	downloadedIdsWrite = downloadedIdsWrite.then(async () => {
+		try {
+			const downloadedIds = await readDownloadedIds();
+			if (!downloadedIds.includes(mediaItemId)) {
+				downloadedIds.push(mediaItemId);
+				await AsyncStorage.setItem(DOWNLOADED_PHOTOS_KEY, JSON.stringify(downloadedIds));
+			}
+		} catch (error) {
+			logger.warn("Save history update failed", error, { mediaItemId });
+		}
+	});
+	return downloadedIdsWrite;
 }
 
 export async function getDownloadedPhotoIds(): Promise<Set<string>> {

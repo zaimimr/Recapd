@@ -631,6 +631,39 @@ describe("storage", () => {
 		});
 	});
 
+	describe("markPhotoDownloaded under concurrency and write failure", () => {
+		it("keeps every ID when marks overlap", async () => {
+			let stored: string | null = null;
+			mockedAsyncStorage.getItem.mockImplementation(async () => stored);
+			mockedAsyncStorage.setItem.mockImplementation(async (_key, value) => {
+				await new Promise((resolve) => setTimeout(resolve, 5));
+				stored = value;
+			});
+
+			await Promise.all([
+				markPhotoDownloaded("a"),
+				markPhotoDownloaded("b"),
+				markPhotoDownloaded("c"),
+			]);
+
+			expect(JSON.parse(stored ?? "[]")).toEqual(["a", "b", "c"]);
+		});
+
+		it("resolves when the history write fails so a finished save is not reported as failed", async () => {
+			mockedAsyncStorage.getItem.mockResolvedValue(null);
+			mockedAsyncStorage.setItem.mockRejectedValueOnce(new Error("disk write failed"));
+
+			await expect(markPhotoDownloaded("a")).resolves.toBeUndefined();
+
+			mockedAsyncStorage.setItem.mockResolvedValue(undefined);
+			await markPhotoDownloaded("b");
+			expect(mockedAsyncStorage.setItem).toHaveBeenLastCalledWith(
+				"recapd_downloaded_photos",
+				JSON.stringify(["b"])
+			);
+		});
+	});
+
 	describe("getDownloadedPhotoIds", () => {
 		it("returns a Set of downloaded IDs", async () => {
 			mockedAsyncStorage.getItem.mockResolvedValue(JSON.stringify(["a", "b", "c"]));

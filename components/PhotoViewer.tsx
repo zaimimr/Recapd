@@ -21,16 +21,12 @@ import { Avatar } from "@/components/ui";
 import Gradient from "@/components/ui/Gradient";
 import Icon from "@/components/ui/Icon";
 import { gradients, radius, space, theme, type } from "@/constants/theme";
-import { saveToLibrary } from "@/lib/mediaLibrary";
+import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
 import {
 	backfillVideoThumbnail,
 	classifyDownloadError,
-	deleteCachedDownload,
 	describeDownloadFailure,
-	downloadPhoto,
-	getDownloadFileName,
 	isPhotoDownloaded,
-	markPhotoDownloaded,
 	usePhotoThumbnailUrl,
 	useStorageUrl,
 } from "@/lib/storage";
@@ -412,38 +408,26 @@ export default function PhotoViewer({
 		[photos.length]
 	);
 
-	const handleDownload = useCallback(async () => {
-		if (!currentPhoto || currentPhoto.isPending) return;
+	const savePhoto = useCallback(async (photo: MergedMediaItem, saveAgain: boolean) => {
+		const isVideo = photo.media_type === "video";
+		const mediaLabel = isVideo ? "video" : "photo";
 
 		setSaving(true);
 		try {
-			const alreadyDownloaded = await isPhotoDownloaded(currentPhoto.id);
-			const isVideo = currentPhoto.media_type === "video";
-			const mediaLabel = isVideo ? "video" : "photo";
-
-			if (alreadyDownloaded) {
-				Alert.alert("Already Saved", `This ${mediaLabel} is already in your camera roll`);
-				setSaving(false);
+			if (!saveAgain && (await isPhotoDownloaded(photo.id))) {
+				Alert.alert("Already Saved", `This ${mediaLabel} is already in your camera roll`, [
+					{ text: "OK", style: "cancel" },
+					{ text: "Save Again", onPress: () => void savePhoto(photo, true) },
+				]);
 				return;
 			}
 
-			const localUri = await downloadPhoto(
-				currentPhoto.storage_path,
-				getDownloadFileName(currentPhoto.id, currentPhoto.storage_path, currentPhoto.media_type)
-			);
-
-			let asset: Awaited<ReturnType<typeof saveToLibrary>>;
-			try {
-				asset = await saveToLibrary(localUri);
-			} finally {
-				await deleteCachedDownload(localUri);
-			}
-			if (!asset) {
+			const saved = await saveMediaToCameraRoll(photo);
+			if (!saved) {
 				Alert.alert("Couldn't Save", `We couldn't save this ${mediaLabel} to your camera roll.`);
 				return;
 			}
 
-			await markPhotoDownloaded(currentPhoto.id);
 			Alert.alert("Saved", `${isVideo ? "Video" : "Photo"} saved to your camera roll`);
 		} catch (error) {
 			const reason = classifyDownloadError(error);
@@ -452,7 +436,12 @@ export default function PhotoViewer({
 		} finally {
 			setSaving(false);
 		}
-	}, [currentPhoto]);
+	}, []);
+
+	const handleDownload = useCallback(() => {
+		if (!currentPhoto || currentPhoto.isPending) return;
+		void savePhoto(currentPhoto, false);
+	}, [currentPhoto, savePhoto]);
 
 	const handleDelete = useCallback(async () => {
 		if (!currentPhoto || !onDelete) return;
