@@ -163,16 +163,34 @@ Deno.serve(async (req) => {
 			return jsonResponse(403, { success: false, error: "Only the event host can send reminders" });
 		}
 
-		if (event.last_host_reminder_at) {
-			const elapsed = Date.now() - new Date(event.last_host_reminder_at).getTime();
-			if (elapsed < COOLDOWN_MS) {
-				const retryAfterSeconds = Math.ceil((COOLDOWN_MS - elapsed) / 1000);
-				return jsonResponse(429, {
-					success: false,
-					error: "Reminder cooldown active",
-					retry_after_seconds: retryAfterSeconds,
-				});
-			}
+		const claimedAt = new Date();
+		const cooldownStart = new Date(claimedAt.getTime() - COOLDOWN_MS).toISOString();
+		const { data: claim, error: claimError } = await service
+			.from("events")
+			.update({ last_host_reminder_at: claimedAt.toISOString() })
+			.eq("id", eventId)
+			.or(`last_host_reminder_at.is.null,last_host_reminder_at.lte."${cooldownStart}"`)
+			.select("id")
+			.maybeSingle();
+
+		if (claimError) {
+			throw new Error(`Failed to claim reminder: ${claimError.message}`);
+		}
+
+		if (!claim) {
+			const { data: current } = await service
+				.from("events")
+				.select("last_host_reminder_at")
+				.eq("id", eventId)
+				.maybeSingle();
+			const elapsed = current?.last_host_reminder_at
+				? claimedAt.getTime() - new Date(current.last_host_reminder_at).getTime()
+				: 0;
+			return jsonResponse(429, {
+				success: false,
+				error: "Reminder cooldown active",
+				retry_after_seconds: Math.max(1, Math.ceil((COOLDOWN_MS - elapsed) / 1000)),
+			});
 		}
 
 		const { data: recipients, error: recipientsError } = await service
@@ -188,11 +206,6 @@ Deno.serve(async (req) => {
 		const recipientUserIds = (recipients || []).map((row) => row.user_id);
 
 		if (recipientUserIds.length === 0) {
-			await service
-				.from("events")
-				.update({ last_host_reminder_at: new Date().toISOString() })
-				.eq("id", eventId);
-
 			return jsonResponse(200, {
 				success: true,
 				sent: 0,
@@ -223,15 +236,6 @@ Deno.serve(async (req) => {
 			reminder_type: reminderType,
 			eventId: event.id,
 		});
-
-		const { error: updateError } = await service
-			.from("events")
-			.update({ last_host_reminder_at: new Date().toISOString() })
-			.eq("id", eventId);
-
-		if (updateError) {
-			console.error("Failed to update last_host_reminder_at", updateError.message);
-		}
 
 		return jsonResponse(200, {
 			success: true,
