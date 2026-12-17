@@ -139,7 +139,7 @@ export function useGuestSession(code: string) {
 			const profileId = await ensureProfile(session.user.id, check.name);
 			if (ticket !== revision.current || (await currentSession())?.user.id !== session.user.id)
 				throw new Error("Session changed");
-			const { error } = await guestSupabase.rpc("join_event_with_code", {
+			const { data: joinedEventId, error } = await guestSupabase.rpc("join_event_with_code", {
 				p_code: event.join_code,
 				p_nickname: null,
 			});
@@ -150,7 +150,8 @@ export function useGuestSession(code: string) {
 				setState({ screen: "full", event });
 				return null;
 			}
-			if (outcome === "error") return "Could not join right now. Please try again.";
+			if (outcome === "error" || (!error && !joinedEventId))
+				return "Could not join right now. Please try again.";
 			setState({ screen: "gallery", event, profileId, session });
 			return null;
 		} catch {

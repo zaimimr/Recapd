@@ -30,11 +30,7 @@ begin
         raise exception 'direct guest insert accepted';
       exception when insufficient_privilege then null;
       end;
-      begin
-        perform public.join_event_with_code('NOPE00');
-        raise exception 'unknown code accepted';
-      exception when no_data_found then null;
-      end;
+      assert public.join_event_with_code('NOPE00') is null;
       assert public.join_event_with_code('admit1','G') = album;
       assert public.join_event_with_code('ADMIT1') = album;
       last_subject := subject;

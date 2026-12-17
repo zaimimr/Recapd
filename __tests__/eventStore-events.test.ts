@@ -461,6 +461,16 @@ describe("free tier participant limit (12 people)", () => {
 		expect(useEventStore.getState().error).toBe("Event is full");
 	});
 
+	test("fails the join when the invite code stopped working", async () => {
+		supabase.from.mockReturnValue(buildChain({ data: null, error: { code: "PGRST116" } }));
+		supabase.rpc.mockResolvedValue({ data: null, error: null });
+
+		const result = await useEventStore.getState().joinEvent("event-1", "guest-2", "ABC123");
+
+		expect(result).toBe(false);
+		expect(useEventStore.getState().error).toBe("Failed to join event");
+	});
+
 	test("blocks joining when the event already has 12 participants", async () => {
 		const existingCheck = buildChain({ data: null, error: { code: "PGRST116" } });
 		const countCheck = buildChain({ data: null, error: null, count: 12 });

@@ -778,7 +778,7 @@ export const useEventStore = create<EventState>((set, get) => {
 					}
 				}
 
-				const { error } = await supabase.rpc("join_event_with_code", {
+				const { data: joinedEventId, error } = await supabase.rpc("join_event_with_code", {
 					p_code: joinCode,
 					p_nickname: nickname ?? null,
 				});
@@ -793,6 +793,7 @@ export const useEventStore = create<EventState>((set, get) => {
 					}
 					throw error;
 				}
+				if (!joinedEventId) throw new Error("Invite code no longer valid");
 
 				set({ isLoading: false });
 				track("event_joined");
