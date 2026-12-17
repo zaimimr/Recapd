@@ -26,7 +26,7 @@ import {
 } from "@/components/ui";
 import Icon from "@/components/ui/Icon";
 import { radius, space, theme, type } from "@/constants/theme";
-import { computeEventExpiry } from "@/lib/dateUtils";
+import { editedEventExpiry } from "@/lib/dateUtils";
 import {
 	EMPTY_EVENT_DETAILS,
 	fromEventDetailsDraft,
@@ -195,7 +195,7 @@ export default function EditEventScreen() {
 		);
 	}
 
-	const newExpiryDate = computeEventExpiry(endDate, currentEvent?.created_at);
+	const newExpiryDate = editedEventExpiry(endDate, currentEvent);
 
 	return (
 		<Screen edges="both">
@@ -262,7 +262,7 @@ export default function EditEventScreen() {
 								day: "numeric",
 								year: "numeric",
 							})}
-							, two weeks after it ends.
+							.
 						</Text>
 					</View>
 				</Card>

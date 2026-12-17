@@ -2,7 +2,12 @@ jest.mock("@/lib/storage", () => ({ uploadMedia: jest.fn() }));
 
 import { addDays } from "date-fns";
 import { getAvatarColor } from "@/lib/colors";
-import { computeEventExpiry, EVENT_RETENTION_DAYS, safeDate } from "@/lib/dateUtils";
+import {
+	computeEventExpiry,
+	EVENT_RETENTION_DAYS,
+	editedEventExpiry,
+	safeDate,
+} from "@/lib/dateUtils";
 import { FREE_MAX_VIDEO_DURATION_MS, PRO_MAX_VIDEO_DURATION_MS } from "@/lib/mediaLibrary";
 import { generateUploadId } from "@/lib/uploadId";
 import { formatDuration } from "@/lib/utils";
@@ -188,5 +193,25 @@ describe("video duration constants", () => {
 
 	it("FREE_MAX_VIDEO_DURATION_MS is 30 seconds", () => {
 		expect(FREE_MAX_VIDEO_DURATION_MS).toBe(30000);
+	});
+});
+
+describe("editedEventExpiry", () => {
+	const event = {
+		ends_at: "2099-01-10T00:00:00Z",
+		expires_at: "2099-03-11T00:00:00Z",
+		event_pass_at: "2099-01-01T00:00:00Z",
+	};
+	test("keeps a paid deadline on title edits and earlier end dates", () => {
+		for (const end of [event.ends_at, "2099-01-08T00:00:00Z"]) {
+			expect(editedEventExpiry(new Date(end), event).getTime()).toBe(Date.parse(event.expires_at));
+		}
+	});
+	test("keeps delayed deadlines and extends paid deadlines", () => {
+		const end = new Date("2099-01-12T00:00:00Z");
+		expect(editedEventExpiry(end, { ...event, event_pass_at: null }).getTime()).toBe(
+			Date.parse(event.expires_at)
+		);
+		expect(editedEventExpiry(end, event).getTime()).toBe(Date.parse("2099-03-13T00:00:00Z"));
 	});
 });

@@ -233,7 +233,7 @@ export interface Database {
 					join_code: string;
 					created_by_user_id?: string | null;
 					status?: EventStatus;
-					expires_at: string;
+					expires_at?: string;
 					created_at?: string;
 					updated_at?: string;
 					last_host_reminder_at?: string | null;

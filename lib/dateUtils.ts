@@ -18,3 +18,15 @@ export function computeEventExpiry(
 	const anchor = max([safeDate(endsAt), safeDate(createdAt)]);
 	return addDays(anchor, EVENT_RETENTION_DAYS);
 }
+
+export function editedEventExpiry(
+	end: Date,
+	event: { ends_at: string; expires_at: string; event_pass_at?: string | null } | null
+): Date {
+	if (!event) return computeEventExpiry(end);
+	const current = safeDate(event.expires_at);
+	if (current.getTime() <= Date.now() || end.getTime() === Date.parse(event.ends_at))
+		return current;
+	const days = event.event_pass_at ? 60 : EVENT_RETENTION_DAYS;
+	return new Date(Math.max(current.getTime(), end.getTime() + days * 86400000));
+}

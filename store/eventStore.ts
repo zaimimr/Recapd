@@ -3,7 +3,7 @@ import * as Crypto from "expo-crypto";
 import { create } from "zustand";
 import { track } from "@/lib/analytics";
 import { SUBSCRIPTIONS_ENABLED } from "@/lib/billing/config";
-import { computeEventExpiry, safeDate } from "@/lib/dateUtils";
+import { safeDate } from "@/lib/dateUtils";
 import { logger } from "@/lib/logger";
 import type { LocalPhoto } from "@/lib/mediaLibrary";
 import { addUploadBreadcrumb } from "@/lib/sentry";
@@ -626,13 +626,11 @@ export const useEventStore = create<EventState>((set, get) => {
 
 				const eventId = await generateUuid();
 				const joinCode = generateJoinCode();
-				const expiresAt = computeEventExpiry(eventData.ends_at).toISOString();
 
 				const insertData: EventInsert = {
 					id: eventId,
 					...eventData,
 					join_code: joinCode,
-					expires_at: expiresAt,
 					created_by_user_id: userId,
 				};
 
@@ -671,20 +669,7 @@ export const useEventStore = create<EventState>((set, get) => {
 			try {
 				set({ isLoading: true, error: null });
 
-				const updateData: EventUpdate = { ...updates };
-				if (updates.ends_at) {
-					const { data: existing } = await supabase
-						.from("events")
-						.select("created_at")
-						.eq("id", eventId)
-						.single();
-					updateData.expires_at = computeEventExpiry(
-						updates.ends_at,
-						existing?.created_at
-					).toISOString();
-				}
-
-				const { error } = await supabase.from("events").update(updateData).eq("id", eventId);
+				const { error } = await supabase.from("events").update(updates).eq("id", eventId);
 
 				if (error) throw error;
 

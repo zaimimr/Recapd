@@ -82,18 +82,6 @@ jest.mock("expo-crypto", () => ({
 
 jest.mock("@/lib/dateUtils", () => ({
 	safeDate: (d: any) => (d instanceof Date ? d : new Date(d)),
-	computeEventExpiry: (endsAt: any, createdAt?: any) => {
-		const ends = endsAt instanceof Date ? endsAt : new Date(endsAt);
-		const created = createdAt
-			? createdAt instanceof Date
-				? createdAt
-				: new Date(createdAt)
-			: new Date(0);
-		const anchor = ends.getTime() >= created.getTime() ? ends : created;
-		const result = new Date(anchor);
-		result.setDate(result.getDate() + 14);
-		return result;
-	},
 }));
 
 jest.mock("@/lib/notifications", () => ({}));
@@ -145,7 +133,7 @@ beforeEach(() => {
 });
 
 describe("host creates a new event", () => {
-	test("generates a join code and sets expiry 14 days after end date", async () => {
+	test("generates a join code and leaves expiry to the server", async () => {
 		const insertChain = buildChain({ data: null, error: null });
 		const participantInsertChain = buildChain({ data: null, error: null });
 		const eventFetchChain = buildChain({ data: mockEvent, error: null });
@@ -184,11 +172,11 @@ describe("host creates a new event", () => {
 		);
 
 		expect(result).toBeTruthy();
+		expect(insertChain.insert.mock.calls[0][0]).not.toHaveProperty("expires_at");
 		expect(insertChain.insert).toHaveBeenCalledWith(
 			expect.objectContaining({
 				id: expect.any(String),
 				join_code: expect.any(String),
-				expires_at: expect.any(String),
 			})
 		);
 	});
@@ -590,7 +578,7 @@ describe("host updates event details", () => {
 		);
 	});
 
-	test("recalculates expiry when end date changes", async () => {
+	test("leaves expiry to the server when end date changes", async () => {
 		const updateChain = buildChain({ data: null, error: null });
 		const participantsChain = buildChain({ data: [], error: null });
 
@@ -605,9 +593,7 @@ describe("host updates event details", () => {
 			ends_at: "2024-07-01T22:00:00Z",
 		});
 
-		expect(updateChain.update).toHaveBeenCalledWith(
-			expect.objectContaining({ expires_at: expect.any(String) })
-		);
+		expect(updateChain.update).toHaveBeenCalledWith({ ends_at: "2024-07-01T22:00:00Z" });
 	});
 });
 
