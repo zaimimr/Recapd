@@ -35,7 +35,7 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
 
   private let queueLock = NSLock()
   private var queue: [UploadJob] = []
-  private var stagingInProgress = Set<String>()
+  private var staging = StagingWindow()
   private var resumeInProgress = Set<String>()
 
   // Set by the AppDelegate subscriber when iOS relaunches us for background events.
@@ -103,10 +103,13 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
 
   func cancel(uploadId: String) {
     queueLock.lock()
+    let cancelled = queue.first { $0.uploadId == uploadId }
     queue.removeAll { $0.uploadId == uploadId }
     resumeInProgress.remove(uploadId)
     persistLocked()
     queueLock.unlock()
+    if let cancelled { removeStagedFile(cancelled) }
+    kick()
     session.getAllTasks { tasks in
       for task in tasks where self.jobId(of: task) == uploadId {
         task.cancel()
@@ -166,24 +169,19 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
   // MARK: - Pump (foreground-driven staging + chain start)
 
   private func pump() {
-    guard !supabaseUrl.isEmpty, !bearerToken.isEmpty else { return }
-
     queueLock.lock()
-    let inWindow = queue.filter {
+    guard !supabaseUrl.isEmpty, !bearerToken.isEmpty else {
+      queueLock.unlock()
+      return
+    }
+    let active = Set(queue.filter {
       $0.phase != .queued && $0.phase != .completed && $0.phase != .failed
-    }.count
-    var budget = max(0, stagingWindow - inWindow)
-    let toStage = queue.filter { $0.phase == .queued }
+    }.map(\.uploadId))
+    let queued = queue.filter { $0.phase == .queued }
+    let selected = staging.reserve(queued: queued.map(\.uploadId), active: active, capacity: stagingWindow)
     queueLock.unlock()
 
-    for job in toStage {
-      if budget <= 0 { break }
-      queueLock.lock()
-      let already = stagingInProgress.contains(job.uploadId)
-      if !already { stagingInProgress.insert(job.uploadId) }
-      queueLock.unlock()
-      if already { continue }
-      budget -= 1
+    for job in queued where selected.contains(job.uploadId) {
       Task { await stageAndStart(job) }
     }
 
@@ -198,7 +196,7 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
       self.queueLock.lock()
       let candidates = self.queue.filter { job in
         !live.contains(job.uploadId) &&
-        !self.stagingInProgress.contains(job.uploadId) &&
+        !self.staging.reserved.contains(job.uploadId) &&
         !self.resumeInProgress.contains(job.uploadId) &&
         (job.phase == .staged || job.phase == .checking ||
          job.phase == .uploading || job.phase == .verifying || job.phase == .recording)
@@ -230,15 +228,16 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
   private func stageAndStart(_ job: UploadJob) async {
     defer {
       queueLock.lock()
-      stagingInProgress.remove(job.uploadId)
+      staging.release(job.uploadId)
       queueLock.unlock()
+      kick()
     }
     do {
       let staged = try await materialize(job: job)
       let attrs = try FileManager.default.attributesOfItem(atPath: staged.path)
       let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
       if size <= 0 { throw UploaderError.assetUnavailable("staged file empty") }
-      try ensureFreeDiskFor(size)
+      guard jobById(job.uploadId) != nil else { removeStagedFile(job); return }
 
       let thumbnailPath = await generateAndUploadThumbnail(for: job, stagedFile: staged)
 
@@ -260,7 +259,8 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
 
       startCreate(started)
     } catch {
-      finishFailure(uploadId: job.uploadId, error: error)
+      removeStagedFile(job)
+      if jobById(job.uploadId) != nil { finishFailure(uploadId: job.uploadId, error: error) }
     }
   }
 
@@ -369,27 +369,36 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     }
   }
 
-  private func materialize(job: UploadJob) async throws -> URL {
+  private func stagedFile(_ job: UploadJob) -> StagedFile {
     let cacheDir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent(stageDirName, isDirectory: true)
     try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     let ext = (job.objectName as NSString).pathExtension.lowercased()
     let staged = cacheDir.appendingPathComponent("\(job.uploadId).\(ext.isEmpty ? "bin" : ext)")
 
-    if FileManager.default.fileExists(atPath: staged.path) {
-      return staged
-    }
+    return StagedFile(url: staged)
+  }
 
-    if let assetId = job.assetIdentifier, !assetId.isEmpty {
-      try await streamPHAsset(assetId: assetId, to: staged, mediaType: job.mediaType)
+  private func materialize(job: UploadJob) async throws -> URL {
+    let stage = stagedFile(job)
+    let declaredSize = Int64(job.fileSizeBytes ?? 0)
+    let assetId = job.assetIdentifier ?? ""
+    if !assetId.isEmpty {
+      try ensureFreeDiskFor(max(0, declaredSize))
+      try await stage.write(expectedSize: declaredSize > 0 ? declaredSize : nil) { destination in
+        try await streamPHAsset(assetId: assetId, to: destination, mediaType: job.mediaType)
+      }
     } else if let fileUri = job.fileUri, !fileUri.isEmpty {
-      let src = URL(fileURLWithPath: fileUri.replacingOccurrences(of: "file://", with: ""))
-      try? FileManager.default.removeItem(at: staged)
-      try FileManager.default.copyItem(at: src, to: staged)
+      let source = URL(string: fileUri).flatMap { $0.isFileURL ? $0 : nil } ?? URL(fileURLWithPath: fileUri)
+      let size = try source.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+      try ensureFreeDiskFor(Int64(size))
+      try await stage.write(expectedSize: Int64(size)) { destination in
+        try FileManager.default.copyItem(at: source, to: destination)
+      }
     } else {
       throw UploaderError.invalidInput("missing asset identifier or file URI")
     }
-    return staged
+    return stage.url
   }
 
   private func streamPHAsset(assetId: String, to destination: URL, mediaType: String) async throws {
@@ -529,6 +538,14 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
       // Background sessions don't support data tasks; HEAD/GET ride a download task.
       task = session.downloadTask(with: request)
     }
+    queueLock.lock()
+    guard queue.contains(where: { $0.uploadId == job.uploadId }) else {
+      queueLock.unlock()
+      task.cancel()
+      removeStagedFile(job)
+      return
+    }
+    defer { queueLock.unlock() }
     task.taskDescription = "\(job.uploadId)|\(phase.rawValue)"
     task.resume()
   }
@@ -929,9 +946,7 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
   }
 
   private func removeStagedFile(_ job: UploadJob) {
-    if let path = job.stagedPath {
-      try? FileManager.default.removeItem(at: URL(fileURLWithPath: path))
-    }
+    stagedFile(job).clear()
     cleanupSlice(job.uploadId)
     let record = FileManager.default.temporaryDirectory.appendingPathComponent("\(job.uploadId)-record.json")
     try? FileManager.default.removeItem(at: record)
