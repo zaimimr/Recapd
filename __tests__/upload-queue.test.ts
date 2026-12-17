@@ -43,10 +43,19 @@ jest.mock("recapd-uploader", () => ({
 	},
 }));
 
-import { enqueueRecapdUploads } from "@/lib/recapdUploaderBridge";
-import { generateUploadId, type PendingUpload, processUploadQueue } from "@/lib/uploadQueue";
+import { enqueueRecapdUploads, setRecapdUploaderHandlers } from "@/lib/recapdUploaderBridge";
+import {
+	generateUploadId,
+	getUploadProgress,
+	type PendingUpload,
+	processUploadQueue,
+	setUploadCallbacks,
+} from "@/lib/uploadQueue";
 
 const mockedEnqueue = enqueueRecapdUploads as jest.MockedFunction<typeof enqueueRecapdUploads>;
+const mockedSetHandlers = setRecapdUploaderHandlers as jest.MockedFunction<
+	typeof setRecapdUploaderHandlers
+>;
 
 function makePendingUpload(overrides: Partial<PendingUpload> = {}): PendingUpload {
 	return {
@@ -146,4 +155,69 @@ test("only unacknowledged IDs require retry", async () => {
 		(id, fields) => Object.assign(queue.find((u) => u.id === id)!, fields)
 	);
 	expect(queue.map((u) => u.status)).toEqual(["failed", "syncing"]);
+});
+
+describe("native progress events", () => {
+	function connect(initial: PendingUpload[]) {
+		let uploads = initial;
+		const onStatusChange = jest.fn((id: string, updates: Partial<PendingUpload>) => {
+			uploads = uploads.map((u) => (u.id === id ? { ...u, ...updates } : u));
+		});
+		const onComplete = jest.fn();
+		setUploadCallbacks({
+			onComplete,
+			onFailed: jest.fn(),
+			onStatusChange,
+			getUploads: () => uploads,
+		});
+		const handlers = mockedSetHandlers.mock.calls[mockedSetHandlers.mock.calls.length - 1][0];
+		return { handlers, onStatusChange, onComplete };
+	}
+
+	test("500 progress callbacks change the queue status once and keep bytes in memory", () => {
+		const { handlers, onStatusChange } = connect([makePendingUpload({ id: "progress_1" })]);
+
+		for (let i = 1; i <= 500; i++) {
+			handlers.onProgress?.("progress_1", i * 1000, 500_000);
+		}
+
+		expect(onStatusChange).toHaveBeenCalledTimes(1);
+		expect(onStatusChange).toHaveBeenCalledWith(
+			"progress_1",
+			expect.objectContaining({ status: "syncing", fileSize: 500_000 })
+		);
+		expect(getUploadProgress("progress_1")).toEqual({ bytes: 500_000, total: 500_000 });
+	});
+
+	test("progress for an upload that is already syncing changes no queue status", () => {
+		const { handlers, onStatusChange } = connect([
+			makePendingUpload({ id: "progress_2", status: "syncing" }),
+		]);
+
+		handlers.onProgress?.("progress_2", 10, 100);
+
+		expect(onStatusChange).not.toHaveBeenCalled();
+		expect(getUploadProgress("progress_2")).toEqual({ bytes: 10, total: 100 });
+	});
+
+	test("reported bytes never go backwards", () => {
+		const { handlers } = connect([makePendingUpload({ id: "progress_3", status: "syncing" })]);
+
+		handlers.onProgress?.("progress_3", 80, 100);
+		handlers.onProgress?.("progress_3", 40, 100);
+
+		expect(getUploadProgress("progress_3")).toEqual({ bytes: 80, total: 100 });
+	});
+
+	test("progress is dropped once the upload finishes", () => {
+		const { handlers, onComplete } = connect([
+			makePendingUpload({ id: "progress_4", status: "syncing" }),
+		]);
+
+		handlers.onProgress?.("progress_4", 100, 100);
+		handlers.onCompletion?.("progress_4", null);
+
+		expect(onComplete).toHaveBeenCalled();
+		expect(getUploadProgress("progress_4")).toBeNull();
+	});
 });

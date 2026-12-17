@@ -58,6 +58,17 @@ let onStatusChange: ((id: string, updates: Partial<PendingUpload>) => void | Pro
 
 let getUploadsForBridge: (() => PendingUpload[]) | null = null;
 
+export interface UploadProgress {
+	bytes: number;
+	total: number;
+}
+
+const uploadProgress = new Map<string, UploadProgress>();
+
+export function getUploadProgress(uploadId: string): UploadProgress | null {
+	return uploadProgress.get(uploadId) ?? null;
+}
+
 export function setUploadCallbacks(callbacks: {
 	onComplete: (upload: PendingUpload, result: UploadCompletionResult) => void;
 	onFailed: (upload: PendingUpload, error: string, failureReason?: UploadFailureReason) => void;
@@ -73,6 +84,14 @@ export function setUploadCallbacks(callbacks: {
 
 	setRecapdUploaderHandlers({
 		onProgress: (uploadId, bytes, total) => {
+			uploadProgress.set(uploadId, {
+				bytes: Math.max(bytes, uploadProgress.get(uploadId)?.bytes ?? 0),
+				total,
+			});
+			const upload = getUploadsForBridge?.().find((u) => u.id === uploadId);
+			if (!upload || upload.status === "syncing") {
+				return;
+			}
 			void onStatusChange?.(uploadId, {
 				status: "syncing",
 				lastAttemptAt: new Date().toISOString(),
@@ -80,6 +99,7 @@ export function setUploadCallbacks(callbacks: {
 			});
 		},
 		onCompletion: (uploadId, mediaItem, error) => {
+			uploadProgress.delete(uploadId);
 			const uploads = getUploadsForBridge?.() ?? [];
 			const upload = uploads.find((u) => u.id === uploadId);
 			if (!upload) {
