@@ -27,6 +27,7 @@ jest.mock("@/lib/supabase", () => {
 	return {
 		buildChain,
 		supabase: {
+			functions: { invoke: jest.fn() },
 			from: jest.fn().mockReturnValue(buildChain()),
 			rpc: jest.fn(),
 			channel: jest.fn().mockReturnValue({
@@ -719,49 +720,26 @@ describe("host removes a participant", () => {
 });
 
 describe("host deletes an event", () => {
-	test("cleans up all photos, participants, and the event itself", async () => {
-		const roleCheck = buildChain({ data: { role: "host" }, error: null });
-		const mediaChain = buildChain({
-			data: [{ storage_path: "photos/1.jpg" }],
+	test("requests server deletion without modifying memberships or storage", async () => {
+		supabase.functions.invoke.mockResolvedValueOnce({
+			data: { success: true, deletedEventId: "event-1" },
 			error: null,
 		});
-		const deleteChain = buildChain({ data: null, error: null });
-
-		let epCallIndex = 0;
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "event_participants") {
-				epCallIndex++;
-				return epCallIndex === 1 ? roleCheck : deleteChain;
-			}
-			if (table === "media_items") return mediaChain;
-			if (table === "events") return deleteChain;
-			return buildChain();
+		useEventStore.setState({ events: [mockEvent as any], currentEvent: mockEvent as any });
+		expect(await useEventStore.getState().deleteEvent("event-1", "host-1")).toBe(true);
+		expect(supabase.functions.invoke).toHaveBeenCalledWith("cleanup-expired-events", {
+			body: { event_id: "event-1" },
 		});
-
-		useEventStore.setState({
-			events: [mockEvent as any],
-			currentEvent: mockEvent as any,
-		});
-
-		const result = await useEventStore.getState().deleteEvent("event-1", "host-1");
-
-		expect(result).toBe(true);
-		expect(supabase.storage.from).toHaveBeenCalledWith("event-photos");
+		expect(supabase.from).not.toHaveBeenCalled();
+		expect(supabase.storage.from).not.toHaveBeenCalled();
 		expect(useEventStore.getState().events).toHaveLength(0);
 		expect(useEventStore.getState().currentEvent).toBeNull();
 	});
-
-	test("non-hosts are prevented from deleting", async () => {
-		const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-		const roleCheck = buildChain({ data: { role: "guest" }, error: null });
-
-		supabase.from.mockReturnValue(roleCheck);
-
-		const result = await useEventStore.getState().deleteEvent("event-1", "guest-1");
-
-		expect(result).toBe(false);
-		expect(useEventStore.getState().error).toBe("You are not allowed to delete this event");
-		consoleSpy.mockRestore();
+	test("denied requests cannot remove the event", async () => {
+		supabase.functions.invoke.mockResolvedValueOnce({ data: { success: false }, error: null });
+		useEventStore.setState({ events: [mockEvent as any] });
+		expect(await useEventStore.getState().deleteEvent("event-1", "guest-1")).toBe(false);
+		expect(useEventStore.getState().events).toHaveLength(1);
 	});
 });
 

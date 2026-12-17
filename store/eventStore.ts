@@ -1305,40 +1305,12 @@ export const useEventStore = create<EventState>((set, get) => {
 			set({ isLoading: true, error: null });
 
 			try {
-				const { data: participant } = await supabase
-					.from("event_participants")
-					.select("role")
-					.eq("event_id", eventId)
-					.eq("user_id", userId)
-					.single();
-
-				if (!participant || participant.role !== "host") {
-					throw new Error("You are not allowed to delete this event");
+				const { data, error } = await supabase.functions.invoke("cleanup-expired-events", {
+					body: { event_id: eventId },
+				});
+				if (error || data?.success !== true || data.deletedEventId !== eventId) {
+					throw new Error("Failed to delete event");
 				}
-
-				const { data: mediaItems } = await supabase
-					.from("media_items")
-					.select("storage_path, thumbnail_path")
-					.eq("event_id", eventId);
-
-				if (mediaItems?.length) {
-					const photoPaths = mediaItems
-						.map((mediaItem) => mediaItem.storage_path)
-						.filter(Boolean) as string[];
-					const thumbnailPaths = mediaItems
-						.map((mediaItem) => mediaItem.thumbnail_path)
-						.filter(Boolean) as string[];
-					if (photoPaths.length) {
-						await supabase.storage.from("event-photos").remove(photoPaths);
-					}
-					if (thumbnailPaths.length) {
-						await supabase.storage.from("thumbnails").remove(thumbnailPaths);
-					}
-				}
-
-				await supabase.from("media_items").delete().eq("event_id", eventId);
-				await supabase.from("event_participants").delete().eq("event_id", eventId);
-				await supabase.from("events").delete().eq("id", eventId);
 
 				const pendingWithoutEvent = get().pendingUploads.filter((u) => u.eventId !== eventId);
 				await persistPendingUploads(pendingWithoutEvent);

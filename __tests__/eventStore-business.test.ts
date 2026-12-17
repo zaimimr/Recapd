@@ -26,6 +26,7 @@ jest.mock("@/lib/supabase", () => {
 	return {
 		buildChain,
 		supabase: {
+			functions: { invoke: jest.fn() },
 			from: jest.fn().mockReturnValue(buildChain()),
 			storage: {
 				from: jest.fn().mockReturnValue({
@@ -857,114 +858,30 @@ describe("deleteEvent", () => {
 		});
 	});
 
-	test("host deletes event successfully", async () => {
-		const participantChain = buildChain({
-			data: { role: "host" },
+	test("a missing confirmation preserves the event and its queue until retry", async () => {
+		supabase.functions.invoke.mockResolvedValueOnce({
+			data: { success: true, deletedEventId: "other" },
 			error: null,
 		});
-		const mediaChain = buildChain({
-			data: [{ storage_path: "events/evt1/p1.jpg" }],
+		expect(await useEventStore.getState().deleteEvent("evt1", "host1")).toBe(false);
+		expect(useEventStore.getState().pendingUploads).toHaveLength(2);
+		expect(useEventStore.getState().events).toHaveLength(1);
+		supabase.functions.invoke.mockResolvedValueOnce({
+			data: { success: true, deletedEventId: "evt1" },
 			error: null,
 		});
-		const deleteChain = buildChain({ data: null, error: null });
-
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "event_participants") {
-				const call = supabase.from.mock.calls.filter(
-					(c: any[]) => c[0] === "event_participants"
-				).length;
-				return call <= 1 ? participantChain : deleteChain;
-			}
-			if (table === "media_items") {
-				const call = supabase.from.mock.calls.filter((c: any[]) => c[0] === "media_items").length;
-				return call <= 1 ? mediaChain : deleteChain;
-			}
-			if (table === "events") return deleteChain;
-			return buildChain();
-		});
-
-		supabase.storage.from.mockReturnValue({
-			remove: jest.fn().mockResolvedValue({ error: null }),
-			upload: jest.fn(),
-			getPublicUrl: jest.fn(),
-		});
-
-		const result = await useEventStore.getState().deleteEvent("evt1", "host1");
-
-		expect(result).toBe(true);
-	});
-
-	test("non-host is blocked from deleting", async () => {
-		const guestChain = buildChain({ data: { role: "guest" }, error: null });
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "event_participants") return guestChain;
-			return buildChain();
-		});
-
-		const result = await useEventStore.getState().deleteEvent("evt1", "guest1");
-
-		expect(result).toBe(false);
-		expect(useEventStore.getState().error).toBe("You are not allowed to delete this event");
-	});
-
-	test("cleans pendingUploads for deleted event", async () => {
-		const participantChain = buildChain({
-			data: { role: "host" },
-			error: null,
-		});
-		const mediaChain = buildChain({ data: [], error: null });
-		const deleteChain = buildChain({ data: null, error: null });
-
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "event_participants") {
-				const call = supabase.from.mock.calls.filter(
-					(c: any[]) => c[0] === "event_participants"
-				).length;
-				return call <= 1 ? participantChain : deleteChain;
-			}
-			if (table === "media_items") {
-				const call = supabase.from.mock.calls.filter((c: any[]) => c[0] === "media_items").length;
-				return call <= 1 ? mediaChain : deleteChain;
-			}
-			if (table === "events") return deleteChain;
-			return buildChain();
-		});
-
-		await useEventStore.getState().deleteEvent("evt1", "host1");
-
-		const remaining = useEventStore.getState().pendingUploads;
-		expect(remaining).toHaveLength(1);
-		expect(remaining[0].eventId).toBe("evt2");
+		expect(await useEventStore.getState().deleteEvent("evt1", "host1")).toBe(true);
+		expect(useEventStore.getState().pendingUploads.map((u) => u.eventId)).toEqual(["evt2"]);
 		expect(AsyncStorage.setItem).toHaveBeenCalledWith("recapd_pending_uploads", expect.any(String));
-	});
-
-	test("updates events list and clears currentEvent", async () => {
-		const participantChain = buildChain({
-			data: { role: "host" },
-			error: null,
-		});
-		const mediaChain = buildChain({ data: [], error: null });
-		const deleteChain = buildChain({ data: null, error: null });
-
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "event_participants") {
-				const call = supabase.from.mock.calls.filter(
-					(c: any[]) => c[0] === "event_participants"
-				).length;
-				return call <= 1 ? participantChain : deleteChain;
-			}
-			if (table === "media_items") {
-				const call = supabase.from.mock.calls.filter((c: any[]) => c[0] === "media_items").length;
-				return call <= 1 ? mediaChain : deleteChain;
-			}
-			if (table === "events") return deleteChain;
-			return buildChain();
-		});
-
-		await useEventStore.getState().deleteEvent("evt1", "host1");
-
 		expect(useEventStore.getState().events).toHaveLength(0);
 		expect(useEventStore.getState().currentEvent).toBeNull();
+	});
+
+	test("a failed deletion keeps local data", async () => {
+		supabase.functions.invoke.mockResolvedValueOnce({ data: null, error: new Error("failed") });
+		expect(await useEventStore.getState().deleteEvent("evt1", "guest1")).toBe(false);
+		expect(useEventStore.getState().events).toHaveLength(1);
+		expect(useEventStore.getState().pendingUploads).toHaveLength(2);
 	});
 });
 

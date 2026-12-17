@@ -25,7 +25,7 @@ async function run({
 		rpc: async () => ({ error: null }),
 		from: () => ({
 			select: (fields, options) => {
-				if (fields !== "id") return { lt: async () => ({ data: [] }) };
+				if (job !== weekly || fields !== "id") return { lt: async () => ({ data: [] }) };
 				if (!options) return { data: [] };
 				assert.equal(options.count, "exact");
 				return {

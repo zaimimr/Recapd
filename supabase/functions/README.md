@@ -8,15 +8,9 @@ The weekly job scans event UUID folders in `event-photos` and `thumbnails`. It d
 Keep `ORPHAN_CLEANUP_ENABLED` unset until candidate counts reconcile and recovery has been tested. Setting it to `true` enables deletion. Event checks and storage removal are separate operations. Pause deletion during restores that reuse event IDs.
 
 ### 2. `cleanup-expired-events`
-Processes events that have passed their `expires_at` date.
+The daily job extends Pro albums and claims eligible events under a row lock. The app can also request deletion with a signed-in session and an event ID. The creator must still be a host.
 
-**What it does:**
-- Finds all events where `expires_at < now()`
-- Deletes all photos from `event-photos` bucket
-- Deletes all thumbnails from `thumbnails` bucket  
-- Deletes `media_items` records
-- Deletes `event_participants` records
-- Deletes expired event records and skips orphan scanning
+Each batch reads up to 100 remaining keys under the event UUID in storage. Failed batches leave the event claimed for retry. After both buckets are empty, the database deletes the event and cascades to memberships and media records. The daily job clears deletion receipts older than seven days.
 
 ## Deployment
 

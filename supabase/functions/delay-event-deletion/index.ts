@@ -187,15 +187,26 @@ Deno.serve(async (req) => {
 		const newExpiresAt = new Date(expiresAtMs + DELAY_DAYS * DAY_MS).toISOString();
 		const nowIso = new Date(now).toISOString();
 
-		const { error: updateError } = await service
+		const { data: delayed, error: updateError } = await service
 			.from("events")
 			.update({ expires_at: newExpiresAt, deletion_delayed_at: nowIso })
 			.eq("id", eventId)
-			.is("deletion_delayed_at", null);
+			.eq("expires_at", event.expires_at)
+			.is("deletion_claimed_at", null)
+			.is("deletion_delayed_at", null)
+			.select("id")
+			.maybeSingle();
 
 		if (updateError) {
 			throw new Error(`Failed to delay deletion: ${updateError.message}`);
 		}
+
+		if (!delayed)
+			return jsonResponse(409, {
+				success: false,
+				code: "event_changed",
+				error: "Event changed. Refresh and try again.",
+			});
 
 		const { data: recipients, error: recipientsError } = await service
 			.from("event_participants")
