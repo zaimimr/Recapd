@@ -28,7 +28,8 @@ export default function Privacy() {
 				<li>
 					<strong>Device identifier:</strong> The app stores an identifier for your device with your
 					account. On iOS this is the vendor identifier from Apple. On Android it is the Android ID.
-					If neither is available the app creates a random one.
+					If neither is available the app creates a random one. We use it to give you your account
+					back on the same phone if the app loses its sign-in.
 				</li>
 				<li>
 					<strong>Albums you create:</strong> The title, start and end time, time zone, join code
@@ -190,8 +191,9 @@ export default function Privacy() {
 					Everything in it is removed for everyone.
 				</li>
 				<li>
-					<strong>Leaving an album:</strong> You can leave an album in the app. Photos and videos
-					you already shared stay in the album until you delete them or the album is deleted.
+					<strong>Leaving an album:</strong> You can leave an album in the app. When you leave you
+					choose whether to remove the photos and videos you shared or keep them in the album.
+					Copies other people already saved stay with them.
 				</li>
 				<li>
 					<strong>Your name:</strong> You can change your display name in Settings.
