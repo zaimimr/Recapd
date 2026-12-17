@@ -94,7 +94,12 @@ function createMinimalPersistedPendingUpload(upload: PendingUpload): PersistedPe
 	};
 }
 
-async function persistPendingUploads(uploads: PendingUpload[]) {
+function pendingKey(userId: string) {
+	return `${PENDING_UPLOADS_KEY}:${userId}`;
+}
+
+async function persistPendingUploads(uploads: PendingUpload[], owner = uploads[0]?.userId) {
+	if (!owner || uploads.some((upload) => upload.userId !== owner)) return;
 	const snapshots = [
 		uploads.map(createPersistedPendingUpload),
 		uploads.map(createMinimalPersistedPendingUpload),
@@ -102,14 +107,14 @@ async function persistPendingUploads(uploads: PendingUpload[]) {
 
 	for (const snapshot of snapshots) {
 		try {
-			await AsyncStorage.setItem(PENDING_UPLOADS_KEY, JSON.stringify(snapshot));
+			await AsyncStorage.setItem(pendingKey(owner), JSON.stringify(snapshot));
 			return;
 		} catch {
 			// Fall through to a smaller snapshot. Pending upload persistence should never crash the app.
 		}
 	}
 
-	await AsyncStorage.removeItem(PENDING_UPLOADS_KEY);
+	logger.warn("Could not persist pending uploads");
 }
 
 async function mapWithConcurrency<T, R>(
@@ -262,20 +267,51 @@ function scoreMediaMatch(
 	return score;
 }
 
-async function loadPendingUploads(): Promise<PendingUpload[]> {
-	const data = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
+async function migratePendingUploads() {
+	const raw = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
+	if (!raw) return;
+	let legacy: PersistedPendingUpload[];
+	try {
+		legacy = JSON.parse(raw);
+		if (!Array.isArray(legacy)) throw new Error("Invalid upload queue");
+	} catch {
+		await AsyncStorage.removeItem(PENDING_UPLOADS_KEY);
+		return;
+	}
+	for (const owner of new Set(legacy.map((item) => item.userId))) {
+		if (!owner) continue;
+		const key = pendingKey(owner);
+		if ((await AsyncStorage.getItem(key)) === null) {
+			await AsyncStorage.setItem(
+				key,
+				JSON.stringify(legacy.filter((item) => item.userId === owner))
+			);
+		}
+	}
+	await AsyncStorage.removeItem(PENDING_UPLOADS_KEY);
+}
+
+let migrating: Promise<void> | null = null;
+async function loadPendingUploads(owner: string): Promise<PendingUpload[]> {
+	migrating ??= migratePendingUploads().finally(() => {
+		migrating = null;
+	});
+	await migrating;
+	const data = await AsyncStorage.getItem(pendingKey(owner));
 	if (!data) return [];
 	try {
 		const uploads = JSON.parse(data);
-		return uploads.map((u: PersistedPendingUpload) => ({
-			...u,
-			capturedAt: safeDate(u.capturedAt),
-			status: u.status === "syncing" ? "pending" : u.status,
-			thumbnailUri: null,
-		}));
+		return uploads
+			.filter((u: PersistedPendingUpload) => u.userId === owner)
+			.map((u: PersistedPendingUpload) => ({
+				...u,
+				capturedAt: safeDate(u.capturedAt),
+				status: u.status === "syncing" ? "pending" : u.status,
+				thumbnailUri: null,
+			}));
 	} catch {
 		logger.warn("Corrupted pending uploads data, clearing local queue");
-		await AsyncStorage.removeItem(PENDING_UPLOADS_KEY);
+		await AsyncStorage.removeItem(pendingKey(owner));
 		return [];
 	}
 }
@@ -409,18 +445,18 @@ function scheduleMediaRefetch(eventId: string, run: () => void) {
 }
 
 export const useEventStore = create<EventState>((set, get) => {
+	let queueGeneration = 0;
 	setUploadCallbacks({
 		getUploads: () => get().pendingUploads,
 		onComplete: async (upload, result) => {
 			const currentUpload = get().pendingUploads.find((u) => u.id === upload.id);
+			if (!currentUpload || currentUpload.userId !== upload.userId) return;
 			const remainingUploads = get().pendingUploads.filter((u) => u.id !== upload.id);
 			set({ pendingUploads: remainingUploads });
-			await persistPendingUploads(remainingUploads);
+			await persistPendingUploads(remainingUploads, upload.userId);
 			void deletePhotoGridThumbnail(upload.id);
 
-			if (!currentUpload) {
-				return;
-			}
+			if (useAuthStore.getState().user?.id !== upload.userId) return;
 
 			if (currentUpload.status === "skipped") {
 				return;
@@ -1064,6 +1100,7 @@ export const useEventStore = create<EventState>((set, get) => {
 		},
 
 		addPendingUploads: async (photos: LocalPhoto[], eventId: string, userId: string) => {
+			const generation = queueGeneration;
 			// Only check for pending uploads - uploaded photos are already filtered by the caller
 			const currentPendingIds = new Set(
 				get()
@@ -1107,6 +1144,11 @@ export const useEventStore = create<EventState>((set, get) => {
 				}
 			);
 
+			if (
+				generation !== queueGeneration ||
+				get().pendingUploads.some((item) => item.userId !== userId)
+			)
+				return { added: 0, skipped: photos.length };
 			const allUploads = [...get().pendingUploads, ...newUploads];
 			set({ pendingUploads: allUploads });
 			await persistPendingUploads(allUploads);
@@ -1177,16 +1219,17 @@ export const useEventStore = create<EventState>((set, get) => {
 		},
 
 		removePendingUpload: async (id: string) => {
+			const owner = get().pendingUploads.find((u) => u.id === id)?.userId;
 			const newUploads = get().pendingUploads.filter((u) => u.id !== id);
 			set({ pendingUploads: newUploads });
-			await persistPendingUploads(newUploads);
+			await persistPendingUploads(newUploads, owner);
 			void deletePhotoGridThumbnail(id);
 		},
 
 		clearAllPendingUploads: async () => {
 			const cleared = get().pendingUploads;
 			set({ pendingUploads: [] });
-			await persistPendingUploads([]);
+			await persistPendingUploads([], cleared[0]?.userId);
 			for (const upload of cleared) void deletePhotoGridThumbnail(upload.id);
 		},
 
@@ -1298,7 +1341,7 @@ export const useEventStore = create<EventState>((set, get) => {
 				}
 
 				const pendingWithoutEvent = get().pendingUploads.filter((u) => u.eventId !== eventId);
-				await persistPendingUploads(pendingWithoutEvent);
+				await persistPendingUploads(pendingWithoutEvent, userId);
 
 				set((state) => ({
 					events: state.events.filter((e) => e.id !== eventId),
@@ -1319,29 +1362,18 @@ export const useEventStore = create<EventState>((set, get) => {
 		},
 
 		initializePendingUploads: async (userId?: string | null) => {
-			const activeUserId = userId ?? useAuthStore.getState().user?.id ?? null;
-			if (!activeUserId) {
-				set({ pendingUploads: [] });
-				return;
-			}
-			const uploads = await loadPendingUploads();
-			const activeUploads = uploads.filter((upload) => upload.userId === activeUserId);
-
-			if (activeUploads.length !== uploads.length) {
-				logger.warn("Discarding pending uploads for a stale profile", undefined, {
-					activeUserId,
-					discardedCount: uploads.length - activeUploads.length,
-				});
-				await persistPendingUploads(activeUploads);
-			}
-
-			if (activeUploads.length > 0) {
-				set({ pendingUploads: activeUploads });
-				get().processPendingUploads();
-				return;
-			}
-
+			const generation = ++queueGeneration;
+			const activeUserId = userId === undefined ? useAuthStore.getState().user?.id : userId;
 			set({ pendingUploads: [] });
+			if (!activeUserId) return;
+			try {
+				const pendingUploads = await loadPendingUploads(activeUserId);
+				if (generation !== queueGeneration) return;
+				set({ pendingUploads });
+				if (pendingUploads.length) void get().processPendingUploads();
+			} catch {
+				logger.warn("Could not restore pending uploads");
+			}
 		},
 
 		getUploadedPhotoIdsForEvent: async (
@@ -1469,7 +1501,7 @@ export const useEventStore = create<EventState>((set, get) => {
 				if (deleteError) throw deleteError;
 
 				const pendingWithoutEvent = get().pendingUploads.filter((u) => u.eventId !== eventId);
-				await persistPendingUploads(pendingWithoutEvent);
+				await persistPendingUploads(pendingWithoutEvent, userId);
 
 				set((state) => ({
 					events: state.events.filter((e) => e.id !== eventId),

@@ -277,7 +277,10 @@ describe("addPendingUploads", () => {
 	test("persists to AsyncStorage after adding", async () => {
 		await useEventStore.getState().addPendingUploads(basePhotos, "evt1", "user1");
 
-		expect(AsyncStorage.setItem).toHaveBeenCalledWith("recapd_pending_uploads", expect.any(String));
+		expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+			"recapd_pending_uploads:user1",
+			expect.any(String)
+		);
 	});
 
 	test("video upload preserves mediaType and duration", async () => {
@@ -872,7 +875,10 @@ describe("deleteEvent", () => {
 		});
 		expect(await useEventStore.getState().deleteEvent("evt1", "host1")).toBe(true);
 		expect(useEventStore.getState().pendingUploads.map((u) => u.eventId)).toEqual(["evt2"]);
-		expect(AsyncStorage.setItem).toHaveBeenCalledWith("recapd_pending_uploads", expect.any(String));
+		expect(AsyncStorage.setItem).toHaveBeenCalledWith(
+			"recapd_pending_uploads:host1",
+			expect.any(String)
+		);
 		expect(useEventStore.getState().events).toHaveLength(0);
 		expect(useEventStore.getState().currentEvent).toBeNull();
 	});
@@ -949,7 +955,7 @@ describe("loadPendingUploads (via initializePendingUploads)", () => {
 		expect(useEventStore.getState().pendingUploads).toHaveLength(0);
 	});
 
-	test("stale pending uploads for a different profile are discarded", async () => {
+	test("switching and clearing B preserves A and restores A exactly once", async () => {
 		const stored = [
 			{
 				id: "upload-1",
@@ -976,12 +982,39 @@ describe("loadPendingUploads (via initializePendingUploads)", () => {
 				mediaType: "photo",
 			},
 		];
-		(AsyncStorage.getItem as jest.Mock).mockResolvedValue(JSON.stringify(stored));
-
-		await useEventStore.getState().initializePendingUploads("user1");
-
-		expect(useEventStore.getState().pendingUploads).toHaveLength(1);
-		expect(useEventStore.getState().pendingUploads[0].userId).toBe("user1");
-		expect(AsyncStorage.setItem).toHaveBeenCalled();
+		const storage = new Map([["recapd_pending_uploads", JSON.stringify(stored)]]);
+		(AsyncStorage.getItem as jest.Mock).mockImplementation(async (key) => storage.get(key) ?? null);
+		(AsyncStorage.setItem as jest.Mock).mockImplementation(async (key, value) =>
+			storage.set(key, value)
+		);
+		(AsyncStorage.removeItem as jest.Mock).mockImplementation(async (key) => storage.delete(key));
+		const store = useEventStore.getState();
+		await store.initializePendingUploads("user1");
+		expect(useEventStore.getState().pendingUploads.map((item) => item.id)).toEqual(["upload-2"]);
+		expect(storage.has("recapd_pending_uploads")).toBe(false);
+		await store.clearAllPendingUploads();
+		await store.initializePendingUploads("old-user");
+		expect(useEventStore.getState().pendingUploads.map((item) => item.id)).toEqual(["upload-1"]);
+		await store.initializePendingUploads(null);
+		expect(useEventStore.getState().pendingUploads).toEqual([]);
+		await store.initializePendingUploads("user1");
+		expect(useEventStore.getState().pendingUploads).toEqual([]);
+		await store.initializePendingUploads("old-user");
+		expect(useEventStore.getState().pendingUploads.map((item) => item.id)).toEqual(["upload-1"]);
+	});
+	test("signing out invalidates an outstanding queue read", async () => {
+		let release!: (value: string) => void;
+		(AsyncStorage.getItem as jest.Mock).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					release = resolve;
+				})
+		);
+		const store = useEventStore.getState();
+		const loading = store.initializePendingUploads("old-user");
+		await store.initializePendingUploads(null);
+		release(JSON.stringify([{ id: "photo", userId: "old-user", capturedAt: 1 }]));
+		await loading;
+		expect(useEventStore.getState().pendingUploads).toEqual([]);
 	});
 });

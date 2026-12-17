@@ -128,11 +128,7 @@ function RootLayoutNav() {
 	}, []);
 
 	useEffect(() => {
-		if (!user?.id) {
-			return;
-		}
-
-		void initializePendingUploads(user.id);
+		void initializePendingUploads(user?.id ?? null);
 	}, [initializePendingUploads, user?.id]);
 
 	useEffect(() => {
