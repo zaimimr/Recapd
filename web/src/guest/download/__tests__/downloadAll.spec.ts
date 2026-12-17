@@ -1,3 +1,4 @@
+import { crc32 } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import {
 	BATCH_SIZE,
@@ -203,5 +204,66 @@ describe("saveZipPart", () => {
 		const [blob, name] = deliver.mock.calls[0];
 		expect(name).toBe("recapd-TEST.zip");
 		expect((blob as Blob).size).toBeGreaterThan(3);
+	});
+
+	it("keeps the other files when one body breaks after the response started", async () => {
+		const three: DownloadItem[] = [
+			...items,
+			{ storage_path: "e/u/c.jpg", captured_at: "2026-09-30T10:02:00Z", media_type: "photo" },
+		];
+		const contents: Record<string, Uint8Array<ArrayBuffer>> = {
+			"a.jpg": new Uint8Array([1, 2, 3]),
+			"c.jpg": new Uint8Array([7, 8, 9, 10]),
+		};
+		const interrupted = () =>
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array([4, 5]));
+					controller.error(new Error("connection reset"));
+				},
+			});
+		const fetchImpl = vi.fn(async (url: string) => {
+			const name = url.split("/").pop()!;
+			return new Response(name === "b.jpg" ? interrupted() : contents[name], { status: 200 });
+		});
+		const tracker = { onBytes: vi.fn(), onItemDone: vi.fn(), onItemFailed: vi.fn() };
+		const deliver = vi.fn();
+		const saved = await saveZipPart(
+			three,
+			["a.jpg", "b.jpg", "c.jpg"],
+			"recapd-TEST.zip",
+			{
+				originalUrl: async (path) => `https://example.test/${path}`,
+				fetchImpl: fetchImpl as unknown as typeof fetch,
+				signal: new AbortController().signal,
+			},
+			tracker,
+			{ deliver }
+		);
+		expect(saved).toBe(2);
+		expect(tracker.onItemFailed).toHaveBeenCalledTimes(1);
+		expect(deliver).toHaveBeenCalledTimes(1);
+
+		const bytes = new Uint8Array(await (deliver.mock.calls[0][0] as Blob).arrayBuffer());
+		const view = new DataView(bytes.buffer);
+		const entries: { name: string; crc: number; data: Uint8Array }[] = [];
+		for (let offset = 0; offset + 46 <= bytes.length; offset += 1) {
+			if (view.getUint32(offset, true) !== 0x02014b50) continue;
+			const size = view.getUint32(offset + 24, true);
+			const nameLength = view.getUint16(offset + 28, true);
+			const local = view.getUint32(offset + 42, true);
+			const dataStart =
+				local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+			entries.push({
+				name: new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength)),
+				crc: view.getUint32(offset + 16, true),
+				data: bytes.subarray(dataStart, dataStart + size),
+			});
+		}
+		expect(entries.map((entry) => entry.name)).toEqual(["a.jpg", "c.jpg"]);
+		for (const entry of entries) {
+			expect([...entry.data]).toEqual([...contents[entry.name]]);
+			expect(entry.crc).toBe(crc32(contents[entry.name]));
+		}
 	});
 });

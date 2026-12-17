@@ -133,11 +133,12 @@ export function zipStream(
 	async function* entries() {
 		for (const [index, item] of items.entries()) {
 			if (signal.aborted) return;
-			let response: Response;
+			let staged: Blob;
 			try {
 				const url = await originalUrl(item.storage_path);
-				response = await fetchImpl(url, { signal });
+				const response = await fetchImpl(url, { signal });
 				if (!response.ok) throw new Error(`Download failed with status ${response.status}`);
+				staged = await countBytes(response, tracker.onBytes).blob();
 			} catch {
 				if (signal.aborted) return;
 				tracker.onItemFailed();
@@ -145,7 +146,7 @@ export function zipStream(
 			}
 			const modified = new Date(item.captured_at);
 			yield {
-				input: countBytes(response, tracker.onBytes),
+				input: staged,
 				name: names[index],
 				lastModified: Number.isNaN(modified.getTime()) ? undefined : modified,
 			};
