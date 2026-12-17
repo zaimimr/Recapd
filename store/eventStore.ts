@@ -72,6 +72,7 @@ function createMinimalPersistedPendingUpload(upload: PendingUpload): PersistedPe
 	return {
 		id: upload.id,
 		localUri: upload.localUri,
+		objectName: upload.objectName,
 		eventId: upload.eventId,
 		userId: upload.userId,
 		capturedAt: safeDate(upload.capturedAt).toISOString(),

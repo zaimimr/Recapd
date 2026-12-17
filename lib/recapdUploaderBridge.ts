@@ -222,6 +222,7 @@ export async function configureRecapdUploader(args: {
 }
 
 export interface RecapdUploaderItemArgs {
+	resuming?: boolean;
 	uploadId: string;
 	assetIdentifier?: string;
 	fileUri?: string;
@@ -293,8 +294,8 @@ async function performConfigRefresh(): Promise<void> {
 	}
 }
 
-export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Promise<void> {
-	if (items.length === 0) return;
+export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Promise<string[]> {
+	if (items.length === 0) return [];
 	installListenersOnce();
 	await refreshUploaderConfig();
 	if (
@@ -302,7 +303,34 @@ export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Pro
 		!(await hasActiveProfile(items[0].userId))
 	)
 		throw new Error("Upload session changed");
-	const inputs: UploadItemInput[] = items.map((item) => {
+	const retained = new Map(
+		(await RecapdUploader.getQueueState()).items.map((job) => [job.uploadId, job])
+	);
+	const accepted = new Set<string>();
+	const resumed = items.filter((item) => item.resuming && !retained.has(item.uploadId));
+	for (let start = 0; start < resumed.length; start += 40) {
+		const batch = resumed.slice(start, start + 40);
+		const { data, error } = await supabase
+			.from("media_items")
+			.select("storage_path")
+			.eq("uploaded_by_user_id", items[0].userId)
+			.in(
+				"storage_path",
+				batch.map((item) => item.objectName)
+			);
+		if (error || !data) throw new Error("Could not verify earlier uploads");
+		const committed = new Set(data.map((row) => row.storage_path));
+		for (const item of batch) {
+			if (!committed.has(item.objectName)) continue;
+			accepted.add(item.uploadId);
+			completionHandler?.(item.uploadId, null);
+		}
+	}
+	const inputs: UploadItemInput[] = [];
+	for (const item of items) {
+		if (accepted.has(item.uploadId)) continue;
+		const job = retained.get(item.uploadId);
+		if (job && (job.userId !== item.userId || job.eventId !== item.eventId)) continue;
 		pendingMeta.set(item.uploadId, {
 			uploadId: item.uploadId,
 			eventId: item.eventId,
@@ -317,7 +345,18 @@ export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Pro
 			fileSize: item.fileSize,
 			thumbnailPath: item.thumbnailPath ?? null,
 		});
-		return {
+		if (job) {
+			if (job.status === "failed") {
+				try {
+					await RecapdUploader.retry(item.uploadId);
+				} catch {
+					continue;
+				}
+			}
+			accepted.add(item.uploadId);
+			continue;
+		}
+		inputs.push({
 			uploadId: item.uploadId,
 			assetIdentifier: item.assetIdentifier,
 			fileUri: item.fileUri,
@@ -335,8 +374,9 @@ export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Pro
 			longitude: item.longitude,
 			fileSizeBytes: item.fileSize,
 			thumbnailPath: item.thumbnailPath ?? undefined,
-		};
-	});
+		});
+	}
+	if (!inputs.length) return [...accepted];
 	addUploadBreadcrumb("recapd.enqueue", {
 		count: inputs.length,
 		photoCount: inputs.filter((i) => i.mediaType === "photo").length,
@@ -347,26 +387,31 @@ export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Pro
 		sample: inputs[0] ? { assetId: inputs[0].assetIdentifier, obj: inputs[0].objectName } : null,
 	});
 	try {
-		await RecapdUploader.enqueue(inputs);
-		logger.info("[up] enqueue ok");
-	} catch (e) {
-		logger.error("[up] enqueue threw", e);
-		throw e;
+		for (const id of await RecapdUploader.enqueue(inputs)) accepted.add(id);
+	} catch (error) {
+		logger.error("[up] enqueue threw", error);
 	}
-	const logQueue = async (tag: string) => {
+	if (inputs.some((item) => !accepted.has(item.uploadId))) {
 		try {
-			const state = await RecapdUploader.getQueueState();
-			const phases: Record<string, number> = {};
-			for (const it of state.items) {
-				phases[it.status] = (phases[it.status] ?? 0) + 1;
+			const snapshot = await RecapdUploader.getQueueState();
+			for (const job of snapshot.items) {
+				if (
+					job.status !== "failed" &&
+					inputs.some(
+						(input) =>
+							input.uploadId === job.uploadId &&
+							input.eventId === job.eventId &&
+							input.userId === job.userId
+					)
+				)
+					accepted.add(job.uploadId);
 			}
-			logger.info(`[up] queue ${tag}`, { total: state.items.length, phases });
-		} catch (e) {
-			logger.error(`[up] queue ${tag} err`, e);
+		} catch (error) {
+			logger.warn("Could not reconcile native uploads", error);
 		}
-	};
-	await logQueue("t0");
-	setTimeout(() => void logQueue("t6"), 6000);
+	}
+	for (const item of inputs) if (!accepted.has(item.uploadId)) pendingMeta.delete(item.uploadId);
+	return [...accepted];
 }
 
 export interface RecapdQueueCounts {

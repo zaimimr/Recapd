@@ -1,5 +1,7 @@
 jest.mock("@/lib/recapdUploaderBridge", () => ({
-	enqueueRecapdUploads: jest.fn(async () => {}),
+	enqueueRecapdUploads: jest.fn(async (items: { uploadId: string }[]) =>
+		items.map((item) => item.uploadId)
+	),
 	setRecapdUploaderHandlers: jest.fn(),
 }));
 
@@ -42,11 +44,7 @@ jest.mock("recapd-uploader", () => ({
 }));
 
 import { enqueueRecapdUploads } from "@/lib/recapdUploaderBridge";
-import {
-	generateUploadId,
-	type PendingUpload,
-	processUploadQueue,
-} from "@/lib/uploadQueue";
+import { generateUploadId, type PendingUpload, processUploadQueue } from "@/lib/uploadQueue";
 
 const mockedEnqueue = enqueueRecapdUploads as jest.MockedFunction<typeof enqueueRecapdUploads>;
 
@@ -83,7 +81,12 @@ describe("uploadQueue (native bridge)", () => {
 			makePendingUpload({ id: "u1", status: "pending" }),
 			makePendingUpload({ id: "u2", status: "failed" }),
 			makePendingUpload({ id: "u3", status: "syncing" }),
-			makePendingUpload({ id: "u4", status: "pending", mediaType: "video", localUri: "file:///vid.mp4" }),
+			makePendingUpload({
+				id: "u4",
+				status: "pending",
+				mediaType: "video",
+				localUri: "file:///vid.mp4",
+			}),
 		];
 		const updates: Array<[string, Partial<PendingUpload>]> = [];
 
@@ -117,4 +120,30 @@ describe("uploadQueue (native bridge)", () => {
 		);
 		expect(mockedEnqueue).not.toHaveBeenCalled();
 	});
+});
+
+test("an enqueue rejection leaves a retryable upload with the original object name", async () => {
+	let item = makePendingUpload();
+	mockedEnqueue.mockRejectedValueOnce(new Error("offline"));
+	const update = (_id: string, fields: Partial<PendingUpload>) => {
+		item = { ...item, ...fields };
+	};
+	await processUploadQueue([item], () => [item], update);
+	expect(item.status).toBe("failed");
+	const path = mockedEnqueue.mock.calls.at(-1)?.[0][0].objectName;
+	item = { ...item, status: "pending" };
+	mockedEnqueue.mockResolvedValueOnce([item.id]);
+	await processUploadQueue([item], () => [item], update);
+	expect(mockedEnqueue.mock.calls.at(-1)?.[0][0].objectName).toEqual(path);
+	expect(item.status).toBe("syncing");
+});
+test("only unacknowledged IDs require retry", async () => {
+	const queue = [makePendingUpload({ id: "one" }), makePendingUpload({ id: "two" })];
+	mockedEnqueue.mockResolvedValueOnce(["two"]);
+	await processUploadQueue(
+		queue,
+		() => queue,
+		(id, fields) => Object.assign(queue.find((u) => u.id === id)!, fields)
+	);
+	expect(queue.map((u) => u.status)).toEqual(["failed", "syncing"]);
 });

@@ -36,6 +36,7 @@ jest.mock("@/lib/logger", () => ({
 
 jest.mock("@/lib/supabase", () => ({
 	supabase: {
+		from: jest.fn(),
 		auth: {
 			getSession: (...args: any[]) => mockGetSession(...args),
 			refreshSession: (...args: any[]) => mockRefreshSession(...args),
@@ -125,4 +126,50 @@ it("does not configure or enqueue uploads for a different subject", async () => 
 	);
 	expect(mockConfigure).not.toHaveBeenCalled();
 	expect(RecapdUploader.enqueue).not.toHaveBeenCalled();
+});
+
+describe("native enqueue reconciliation", () => {
+	const { RecapdUploader } = require("recapd-uploader");
+	const { enqueueRecapdUploads } = require("@/lib/recapdUploaderBridge");
+	const item = {
+		userId: "user1",
+		eventId: "event1",
+		uploadId: "u1",
+		capturedAt: new Date(),
+		objectName: "event1/user1/test.jpg",
+		mediaType: "photo",
+	};
+	beforeEach(() => {
+		jest.clearAllMocks();
+		mockGetSession.mockResolvedValue({ data: freshSession("access", "refresh", 3600) });
+	});
+	it("acknowledges an already published object without submitting it again", async () => {
+		const { supabase } = require("@/lib/supabase");
+		const chain = {
+			select: jest.fn().mockReturnThis(),
+			eq: jest.fn().mockReturnThis(),
+			in: jest.fn().mockResolvedValue({ data: [{ storage_path: item.objectName }], error: null }),
+		};
+		supabase.from.mockReturnValueOnce(chain);
+		const onCompletion = jest.fn();
+		require("@/lib/recapdUploaderBridge").setRecapdUploaderHandlers({ onCompletion });
+		expect(await enqueueRecapdUploads([{ ...item, resuming: true }])).toEqual(["u1"]);
+		expect(RecapdUploader.enqueue).not.toHaveBeenCalled();
+		expect(onCompletion).toHaveBeenCalledWith("u1", null);
+		expect(chain.eq).toHaveBeenCalledWith("uploaded_by_user_id", "user1");
+	});
+	it("retries the retained failed ID without creating a second job", async () => {
+		RecapdUploader.getQueueState.mockResolvedValueOnce({ items: [{ ...item, status: "failed" }] });
+		RecapdUploader.retry.mockResolvedValueOnce(undefined);
+		expect(await enqueueRecapdUploads([item])).toEqual(["u1"]);
+		expect(RecapdUploader.retry).toHaveBeenCalledWith("u1");
+		expect(RecapdUploader.enqueue).not.toHaveBeenCalled();
+	});
+	it("recovers accepted jobs from the queue after a partial rejection", async () => {
+		RecapdUploader.getQueueState
+			.mockResolvedValueOnce({ items: [] })
+			.mockResolvedValueOnce({ items: [{ ...item, status: "syncing" }] });
+		RecapdUploader.enqueue.mockRejectedValueOnce(new Error("interrupted"));
+		expect(await enqueueRecapdUploads([item, { ...item, uploadId: "u2" }])).toEqual(["u1"]);
+	});
 });

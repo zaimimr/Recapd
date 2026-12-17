@@ -12,6 +12,7 @@ export type MediaType = "photo" | "video";
 export interface PendingUpload {
 	id: string;
 	localUri: string;
+	objectName?: string;
 	eventId: string;
 	userId: string;
 	capturedAt: Date;
@@ -126,12 +127,15 @@ function buildItem(upload: PendingUpload): RecapdUploaderItemArgs {
 	const timestamp = Date.now();
 	const uniqueSuffix = Math.random().toString(36).substring(2, 10);
 	const extension = getPathExtension(upload.localUri, upload.mediaType);
-	const objectName = `${upload.eventId}/${upload.userId}/${timestamp}_${uniqueSuffix}.${extension}`;
+	const objectName =
+		upload.objectName ??
+		`${upload.eventId}/${upload.userId}/${timestamp}_${uniqueSuffix}.${extension}`;
 	const contentType = getContentType(extension, upload.mediaType);
 	const isAsset =
 		Platform.OS === "ios" && Boolean(upload.assetId) && !upload.assetId?.startsWith("manual-");
 	return {
 		uploadId: upload.id,
+		resuming: Boolean(upload.objectName),
 		assetIdentifier: isAsset ? upload.assetId : undefined,
 		fileUri: isAsset ? undefined : upload.localUri,
 		eventId: upload.eventId,
@@ -159,8 +163,10 @@ export async function processUploadQueue(
 	const latest = getLatestUploads();
 	const pending = latest.filter((u) => u.status === "pending");
 	if (pending.length === 0) return;
-	for (const u of pending) {
+	const items = pending.map(buildItem);
+	for (const [i, u] of pending.entries()) {
 		updateUpload(u.id, {
+			objectName: items[i].objectName,
 			status: "syncing",
 			startedAt: u.startedAt ?? new Date().toISOString(),
 			lastAttemptAt: new Date().toISOString(),
@@ -168,13 +174,29 @@ export async function processUploadQueue(
 			failureReason: undefined,
 		});
 	}
-	const items = pending.map(buildItem);
 	addUploadBreadcrumb("uploadQueue.enqueueNative", {
 		count: items.length,
 		photos: items.filter((i) => i.mediaType === "photo").length,
 		videos: items.filter((i) => i.mediaType === "video").length,
 	});
-	await enqueueRecapdUploads(items);
+	let accepted: string[] = [];
+	try {
+		accepted = await enqueueRecapdUploads(items);
+	} catch {
+		addUploadBreadcrumb("uploadQueue.enqueueRejected", { count: items.length });
+	}
+	const acknowledged = new Set(accepted);
+	const submitted = new Set(items.map((item) => item.uploadId));
+	for (const upload of getLatestUploads()) {
+		if (upload.status !== "syncing" || !submitted.has(upload.id) || acknowledged.has(upload.id))
+			continue;
+		updateUpload(upload.id, {
+			status: "failed",
+			error: "Upload could not start. Retry.",
+			failureReason: "unknown",
+			finishedAt: new Date().toISOString(),
+		});
+	}
 }
 
 export { generateUploadId } from "./uploadId";
