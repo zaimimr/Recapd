@@ -14,39 +14,51 @@ try {
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL!;
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!;
 
-const authStorage = {
-	async getItem(key: string) {
-		if (SecureStore) {
-			try {
-				const secureValue = await SecureStore.getItemAsync(key);
-				if (secureValue != null) {
-					return secureValue;
-				}
-			} catch {
-				// Fall back to AsyncStorage when SecureStore is unavailable.
-			}
-		}
+const secureStoreOptions = SecureStore
+	? { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK }
+	: undefined;
 
-		return AsyncStorage.getItem(key);
+function sessionExpiry(value: string | null): number {
+	if (value == null) {
+		return -1;
+	}
+	try {
+		const parsed = JSON.parse(value) as { expires_at?: unknown } | null;
+		return typeof parsed?.expires_at === "number" ? parsed.expires_at : 0;
+	} catch {
+		return 0;
+	}
+}
+
+async function readSecureItem(key: string): Promise<string | null> {
+	if (!SecureStore) {
+		return null;
+	}
+	return SecureStore.getItemAsync(key, secureStoreOptions).catch(() => null);
+}
+
+export const authStorage = {
+	async getItem(key: string) {
+		const [secureValue, asyncValue] = await Promise.all([
+			readSecureItem(key),
+			AsyncStorage.getItem(key),
+		]);
+
+		if (sessionExpiry(asyncValue) > sessionExpiry(secureValue)) {
+			return asyncValue;
+		}
+		return secureValue ?? asyncValue;
 	},
 	async setItem(key: string, value: string) {
 		if (SecureStore) {
-			try {
-				await SecureStore.setItemAsync(key, value);
-			} catch {
-				// Keep AsyncStorage as a compatibility fallback.
-			}
+			await SecureStore.setItemAsync(key, value, secureStoreOptions).catch(() => undefined);
 		}
 
 		await AsyncStorage.setItem(key, value);
 	},
 	async removeItem(key: string) {
 		if (SecureStore) {
-			try {
-				await SecureStore.deleteItemAsync(key);
-			} catch {
-				// Continue cleanup in AsyncStorage.
-			}
+			await SecureStore.deleteItemAsync(key, secureStoreOptions).catch(() => undefined);
 		}
 
 		await AsyncStorage.removeItem(key);

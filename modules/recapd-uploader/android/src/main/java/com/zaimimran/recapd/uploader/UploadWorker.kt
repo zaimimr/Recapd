@@ -79,7 +79,7 @@ class UploadWorker(
       } catch (e: Exception) {
         val msg = e.message ?: ""
         val authShaped =
-          msg.contains("401") || (msg.contains("403") && UploadManager.isBearerStale(bearerToken))
+          msg.contains("401") || ((msg.contains("400") || msg.contains("403")) && UploadManager.isBearerStale(bearerToken))
         if (authShaped && refreshToken.isNotEmpty()) {
           val fresh = UploadManager.refreshAccessTokenIfStale(bearerToken)
           if (fresh != null && fresh != bearerToken) {
@@ -120,7 +120,7 @@ class UploadWorker(
           resp.close()
 
           val patchAuthShaped =
-            patchCode == 401 || (patchCode == 403 && UploadManager.isBearerStale(bearerToken))
+            patchCode == 401 || ((patchCode == 400 || patchCode == 403) && UploadManager.isBearerStale(bearerToken))
           if (patchAuthShaped && refreshToken.isNotEmpty()) {
             val fresh = UploadManager.refreshAccessTokenIfStale(bearerToken)
             if (fresh != null && fresh != bearerToken) {

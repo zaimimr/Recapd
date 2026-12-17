@@ -561,7 +561,7 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
       return
     }
 
-    if (http.statusCode == 401 || http.statusCode == 403),
+    if [400, 401, 403].contains(http.statusCode),
        !job.authRetried,
        !refreshToken.isEmpty,
        shouldAttemptAuthRefresh(statusCode: http.statusCode) {
