@@ -166,7 +166,8 @@ export function createSignedUrlResolver(storage: StorageSigner, now: () => numbe
 		return url === failedUrl ? null : url;
 	}
 
-	function original(path: string): Promise<string> {
+	function original(path: string, fresh = false): Promise<string> {
+		if (fresh) cache.delete(JSON.stringify(["event-photos", path, null]));
 		return signOne("event-photos", path);
 	}
 

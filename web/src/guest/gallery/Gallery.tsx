@@ -36,7 +36,7 @@ export default function Gallery({
 		[]
 	);
 	const loadFull = useCallback(
-		(item: GalleryItem) => resolver.original(item.storage_path),
+		(item: GalleryItem, fresh?: boolean) => resolver.original(item.storage_path, fresh),
 		[resolver]
 	);
 	const [thumbUrls, setThumbUrls] = useState<Record<string, string>>({});

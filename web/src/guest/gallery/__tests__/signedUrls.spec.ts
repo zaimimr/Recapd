@@ -178,6 +178,16 @@ describe("createSignedUrlResolver", () => {
 		expect(second).toBe(first);
 	});
 
+	it("signs an original again when a fresh url is asked for", async () => {
+		const fake = fakeStorage();
+		const resolver = createSignedUrlResolver(fake.storage, () => 0);
+		const first = await resolver.original("e/u/1_a.jpg");
+		const second = await resolver.original("e/u/1_a.jpg", true);
+		expect(second).not.toBe(first);
+		expect(await resolver.original("e/u/1_a.jpg")).toBe(second);
+		expect(fake.single).toHaveBeenCalledTimes(2);
+	});
+
 	it("leaves out thumbnails the batch could not sign when no transform can stand in", async () => {
 		const fake = fakeStorage();
 		fake.batch.mockResolvedValueOnce({

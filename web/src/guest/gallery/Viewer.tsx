@@ -3,11 +3,22 @@ import type { GridItem } from "./MediaGrid";
 
 export type ViewerItem = GridItem & { uploaded_by_user_id?: string | null };
 
+export type LoadFull<T> = (item: T, fresh?: boolean) => Promise<string>;
+
+export async function reloadedUrl<T>(
+	item: T,
+	failedUrl: string,
+	loadFull: LoadFull<T>
+): Promise<string | null> {
+	const url = await loadFull(item, true).catch(() => null);
+	return url === failedUrl ? null : url;
+}
+
 type ViewerProps<T extends ViewerItem> = {
 	items: T[];
 	index: number;
 	thumbUrls: Record<string, string>;
-	loadFull: (item: T) => Promise<string>;
+	loadFull: LoadFull<T>;
 	profileId?: string;
 	videoNotice?: string;
 	onIndexChange: (index: number) => void;
@@ -20,12 +31,14 @@ const SWIPE_PX = 50;
 const FOCUSABLE =
 	"button:not([disabled]), video[controls], a[href], [tabindex]:not([tabindex='-1'])";
 
-function useFullUrl<T extends ViewerItem>(item: T, loadFull: (item: T) => Promise<string>) {
+function useFullUrl<T extends ViewerItem>(item: T, loadFull: LoadFull<T>) {
 	const [state, setState] = useState<{ source: T; url: string | null; failed: boolean }>({
 		source: item,
 		url: null,
 		failed: false,
 	});
+	const [broken, setBroken] = useState(false);
+	const reloaded = useRef(false);
 	useEffect(() => {
 		let cancelled = false;
 		loadFull(item)
@@ -39,7 +52,23 @@ function useFullUrl<T extends ViewerItem>(item: T, loadFull: (item: T) => Promis
 			cancelled = true;
 		};
 	}, [item, loadFull]);
-	return state.source.id === item.id ? state : { url: null, failed: false };
+	const current = state.source.id === item.id ? state : { url: null, failed: false };
+	const onError = () => {
+		const failedUrl = current.url;
+		if (reloaded.current || !failedUrl) {
+			setBroken(true);
+			return;
+		}
+		reloaded.current = true;
+		void reloadedUrl(item, failedUrl, loadFull).then((url) => {
+			if (url) setState({ source: item, url, failed: false });
+			else setBroken(true);
+		});
+	};
+	const onLoaded = () => {
+		reloaded.current = false;
+	};
+	return { ...current, broken, onError, onLoaded };
 }
 
 function PosterStage({ thumbUrl, notice }: { thumbUrl: string | undefined; notice: string }) {
@@ -62,22 +91,26 @@ function MediaStage<T extends ViewerItem>({
 }: {
 	item: T;
 	thumbUrl: string | undefined;
-	loadFull: (item: T) => Promise<string>;
+	loadFull: LoadFull<T>;
 	canSave: boolean;
 	protect: boolean;
 }) {
 	const original = useFullUrl(item, loadFull);
-	const [broken, setBroken] = useState(false);
+	const { broken } = original;
 	const draggable = protect ? false : undefined;
 
 	if (item.media_type === "video") {
-		if (original.failed) return <p className="viewer-message">This video could not be loaded.</p>;
+		if (original.failed) {
+			return <PosterStage thumbUrl={thumbUrl} notice="This video could not be loaded." />;
+		}
 		if (broken) {
 			return (
-				<p className="viewer-message">
-					This video cannot play in this browser.
-					{canSave && " Save it to watch it on your device."}
-				</p>
+				<PosterStage
+					thumbUrl={thumbUrl}
+					notice={`This video cannot play in this browser.${
+						canSave ? " Save it to watch it on your device." : ""
+					}`}
+				/>
 			);
 		}
 		if (!original.url) return <output className="guest-spinner" aria-label="Loading video" />;
@@ -89,7 +122,8 @@ function MediaStage<T extends ViewerItem>({
 				controls
 				playsInline
 				preload="metadata"
-				onError={() => setBroken(true)}
+				onLoadedData={original.onLoaded}
+				onError={original.onError}
 			>
 				<track kind="captions" />
 			</video>
@@ -103,7 +137,8 @@ function MediaStage<T extends ViewerItem>({
 				src={original.url}
 				alt=""
 				draggable={draggable}
-				onError={() => setBroken(true)}
+				onLoad={original.onLoaded}
+				onError={original.onError}
 				style={thumbUrl ? { backgroundImage: `url("${thumbUrl}")` } : undefined}
 			/>
 		);
