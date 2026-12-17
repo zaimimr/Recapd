@@ -57,12 +57,14 @@
 				"android.permission.READ_EXTERNAL_STORAGE",
 				"android.permission.WRITE_EXTERNAL_STORAGE",
 				"android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-				"android.permission.ACCESS_MEDIA_LOCATION",
 				"android.permission.READ_MEDIA_IMAGES",
 				"android.permission.READ_MEDIA_VIDEO",
 				"android.permission.CAMERA"
 			],
-			"blockedPermissions": ["android.permission.READ_MEDIA_AUDIO"]
+			"blockedPermissions": [
+				"android.permission.READ_MEDIA_AUDIO",
+				"android.permission.ACCESS_MEDIA_LOCATION"
+			]
 		},
 		"web": {
 			"bundler": "metro",
@@ -77,7 +79,7 @@
 				{
 					"photosPermission": "Allow Recapd to access your photos to share them with your event group.",
 					"savePhotosPermission": "Allow Recapd to save photos to your camera roll.",
-					"isAccessMediaLocationEnabled": true
+					"isAccessMediaLocationEnabled": false
 				}
 			],
 			[
