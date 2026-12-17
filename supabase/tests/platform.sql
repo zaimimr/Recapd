@@ -22,5 +22,5 @@ create table vault.decrypted_secrets(name text,decrypted_secret text);
 grant usage on schema auth,storage to authenticated,anon,service_role;
 alter default privileges in schema public grant all on tables to authenticated,service_role;
 create table net.requests(headers jsonb,body jsonb,url text);
-create function net.http_post(url text,headers jsonb,body jsonb) returns bigint language sql as $$insert into net.requests values ($2,$3,$1);select 1::bigint$$;
+create function net.http_post(url text,headers jsonb,body jsonb,timeout_milliseconds integer default 5000) returns bigint language sql as $$insert into net.requests values ($2,$3,$1);select 1::bigint$$;
 insert into vault.decrypted_secrets values ('project_url','https://fixture.supabase.co'),('cron_secret','test'),('anon_key','test');
