@@ -7,6 +7,8 @@ create schema storage;
 create schema vault;
 create schema cron;
 create schema net;
+create schema extensions;
+create extension pgcrypto with schema extensions;
 create table auth.users(id uuid primary key);
 create function auth.uid() returns uuid language sql as $$select current_setting('test.uid',true)::uuid$$;
 create function auth.jwt() returns jsonb language sql as $$select '{}'::jsonb$$;
@@ -19,4 +21,6 @@ create function cron.unschedule(bigint) returns boolean language sql as $$select
 create table vault.decrypted_secrets(name text,decrypted_secret text);
 grant usage on schema auth,storage to authenticated,anon,service_role;
 alter default privileges in schema public grant all on tables to authenticated,service_role;
-create function net.http_post(url text,headers jsonb,body jsonb) returns bigint language sql as $$select 1::bigint$$;
+create table net.requests(headers jsonb,body jsonb);
+create function net.http_post(url text,headers jsonb,body jsonb) returns bigint language sql as $$insert into net.requests values ($2,$3);select 1::bigint$$;
+insert into vault.decrypted_secrets values ('project_url','https://fixture.supabase.co'),('cron_secret','test'),('anon_key','test');

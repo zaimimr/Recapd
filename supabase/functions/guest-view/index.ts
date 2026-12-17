@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { validMediaPaths } from "../_shared/mediaPath.ts";
 import { checkRateLimit, clientIp } from "./rateLimit.ts";
 import { type ImageKind, imageTokenExpiry, signImageToken, verifyImageToken } from "./token.ts";
 
@@ -87,12 +88,19 @@ async function serveImage(
 	const { data: item } = await supabase
 		.from("media_items")
 		.select(
-			"storage_path, thumbnail_path, media_type, visibility, deleted_at, event:events(expires_at)"
+			"event_id, storage_path, thumbnail_path, media_type, visibility, deleted_at, event:events(expires_at)"
 		)
 		.eq("id", claims.i)
 		.maybeSingle();
-	const eventExpiry = (item?.event as { expires_at: string | null } | null)?.expires_at ?? null;
-	if (!item || item.visibility !== "shared" || item.deleted_at || isExpired(eventExpiry)) {
+	const event = Array.isArray(item?.event) ? item.event[0] : item?.event;
+	if (
+		!item ||
+		!event ||
+		!validMediaPaths(item) ||
+		item.visibility !== "shared" ||
+		item.deleted_at ||
+		isExpired(event.expires_at)
+	) {
 		return json({ error: "not_found" }, 404, origin);
 	}
 	const transformable = item.media_type === "photo" && !isHeic(item.storage_path);

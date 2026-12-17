@@ -1,12 +1,7 @@
-// Supabase Edge Function: generate-photo-blurhash
-// Computes a compact blurhash placeholder for media_items.
-// Invoked two ways:
-//   1. Webhook from the media_items insert trigger (single record).
-//   2. Batch backfill for existing rows (guarded by x-cron-secret).
-
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { encode } from "https://esm.sh/blurhash@2.0.5";
 import { decode as decodeJpeg } from "https://esm.sh/jpeg-js@0.4.4";
+import { validMediaPaths } from "../_shared/mediaPath.ts";
 
 const jsonHeaders = {
 	"Content-Type": "application/json",
@@ -18,6 +13,7 @@ const BLURHASH_COMPONENTS_X = 4;
 const BLURHASH_COMPONENTS_Y = 3;
 
 interface MediaRecord {
+	event_id: string;
 	id: string;
 	storage_path: string;
 	thumbnail_path: string | null;
@@ -25,10 +21,30 @@ interface MediaRecord {
 	blurhash: string | null;
 }
 
-interface WebhookPayload {
-	type?: string;
-	table?: string;
-	record?: MediaRecord;
+const mediaColumns = "id,event_id,storage_path,thumbnail_path,media_type,blurhash";
+const maxBytes = 2 * 1024 * 1024;
+
+async function validWebhook(headers: Headers, secret: string, id: string) {
+	const time = headers.get("x-blurhash-time");
+	const signature = headers.get("x-blurhash-signature");
+	if (
+		!time ||
+		!signature ||
+		!/^\d{10}$/.test(time) ||
+		Math.abs(Date.now() / 1000 - Number(time)) > 300 ||
+		!/^[0-9a-f]{64}$/.test(signature)
+	)
+		return false;
+	const encoder = new TextEncoder();
+	const key = await crypto.subtle.importKey(
+		"raw",
+		encoder.encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["verify"]
+	);
+	const bytes = Uint8Array.from(signature.match(/../g)!, (pair) => Number.parseInt(pair, 16));
+	return crypto.subtle.verify("HMAC", key, bytes, encoder.encode(`blurhash:${time}:${id}`));
 }
 
 function isHeic(path: string): boolean {
@@ -36,7 +52,7 @@ function isHeic(path: string): boolean {
 }
 
 async function fetchDecodableBytes(
-	supabase: ReturnType<typeof createClient>,
+	supabase: SupabaseClient,
 	record: MediaRecord
 ): Promise<{ data: Uint8Array; width: number; height: number } | null> {
 	if (record.thumbnail_path) {
@@ -69,8 +85,19 @@ async function downloadAndDecode(
 	try {
 		const response = await fetch(url, { headers: { Accept: "image/jpeg" } });
 		if (!response.ok) return null;
-		const buffer = new Uint8Array(await response.arrayBuffer());
-		const decoded = decodeJpeg(buffer, { useTArray: true });
+		if (!response.body || Number(response.headers.get("content-length")) > maxBytes) return null;
+		const buffer = new Uint8Array(maxBytes);
+		let length = 0;
+		for await (const chunk of response.body) {
+			if (length + chunk.length > maxBytes) return null;
+			buffer.set(chunk, length);
+			length += chunk.length;
+		}
+		const decoded = decodeJpeg(buffer.subarray(0, length), {
+			useTArray: true,
+			maxResolutionInMP: 2,
+			maxMemoryUsageInMB: 32,
+		});
 		return { data: decoded.data, width: decoded.width, height: decoded.height };
 	} catch (error) {
 		console.error("Decode failed", error);
@@ -88,69 +115,71 @@ function computeBlurhash(pixels: { data: Uint8Array; width: number; height: numb
 	);
 }
 
-async function processRecord(
-	supabase: ReturnType<typeof createClient>,
-	record: MediaRecord
-): Promise<boolean> {
+async function processRecord(supabase: SupabaseClient, record: MediaRecord): Promise<boolean> {
+	if (!validMediaPaths(record)) return false;
 	const pixels = await fetchDecodableBytes(supabase, record);
 	if (!pixels) return false;
 	const blurhash = computeBlurhash(pixels);
-	const { error } = await supabase
+	const update = supabase
 		.from("media_items")
 		.update({ blurhash })
 		.eq("id", record.id)
+		.eq("event_id", record.event_id)
+		.eq("storage_path", record.storage_path)
+		.eq("media_type", record.media_type)
+		.is("deleted_at", null)
 		.is("blurhash", null);
-	if (error) {
-		throw new Error(`Failed to update media item: ${error.message}`);
-	}
-	return true;
+	const { data, error } = await (record.thumbnail_path === null
+		? update.is("thumbnail_path", null)
+		: update.eq("thumbnail_path", record.thumbnail_path)
+	)
+		.select("id")
+		.maybeSingle();
+	if (error) throw error;
+	return Boolean(data);
 }
 
 Deno.serve(async (req) => {
-	const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-	const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-	const supabase = createClient(supabaseUrl, supabaseServiceKey, {
-		auth: {
-			autoRefreshToken: false,
-			persistSession: false,
-		},
-	});
-
-	let payload: WebhookPayload = {};
-	try {
-		payload = (await req.json()) as WebhookPayload;
-	} catch {
-		payload = {};
-	}
-
-	if (payload.record?.id) {
-		try {
-			const handled = await processRecord(supabase, payload.record);
-			return new Response(JSON.stringify({ success: true, handled }), { headers: jsonHeaders });
-		} catch (error) {
-			console.error("Webhook processing failed", error);
-			return new Response(
-				JSON.stringify({
-					success: false,
-					error: error instanceof Error ? error.message : "Unknown error",
-				}),
-				{ status: 500, headers: jsonHeaders }
-			);
-		}
-	}
-
-	const cronSecret = Deno.env.get("CRON_SECRET");
-	if (!cronSecret || req.headers.get(CRON_SECRET_HEADER) !== cronSecret) {
-		return new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
+	const secret = Deno.env.get("CRON_SECRET");
+	const unauthorized = () =>
+		new Response(JSON.stringify({ success: false, error: "Unauthorized" }), {
 			headers: jsonHeaders,
 			status: 401,
 		});
+	if (!secret || req.method !== "POST") return unauthorized();
+	const backfill = req.headers.get(CRON_SECRET_HEADER) === secret;
+	if (!backfill && !req.headers.has("x-blurhash-signature")) return unauthorized();
+	const payload = await req.json().catch(() => null);
+	const id = payload?.record?.id;
+	if (!backfill && (typeof id !== "string" || !(await validWebhook(req.headers, secret, id))))
+		return unauthorized();
+	const supabase = createClient(
+		Deno.env.get("SUPABASE_URL")!,
+		Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+		{ auth: { autoRefreshToken: false, persistSession: false } }
+	);
+	if (!backfill) {
+		try {
+			const { data, error } = await supabase
+				.from("media_items")
+				.select(mediaColumns)
+				.eq("id", id)
+				.is("blurhash", null)
+				.is("deleted_at", null)
+				.maybeSingle();
+			if (error) throw error;
+			const handled = data ? await processRecord(supabase, data) : false;
+			return new Response(JSON.stringify({ success: true, handled }), { headers: jsonHeaders });
+		} catch {
+			return new Response(JSON.stringify({ success: false, error: "Processing failed" }), {
+				headers: jsonHeaders,
+				status: 500,
+			});
+		}
 	}
-
-	let batchSize = 25;
-	if (typeof (payload as { batchSize?: number }).batchSize === "number") {
-		batchSize = Math.min((payload as { batchSize: number }).batchSize, 100);
-	}
+	const batchSize = Number.isInteger(payload?.batchSize)
+		? Math.max(1, Math.min(payload.batchSize, 100))
+		: 25;
 
 	const results = {
 		processed: 0,
@@ -163,7 +192,7 @@ Deno.serve(async (req) => {
 	try {
 		const { data: rows, error: fetchError } = await supabase
 			.from("media_items")
-			.select("id, storage_path, thumbnail_path, media_type, blurhash")
+			.select(mediaColumns)
 			.is("blurhash", null)
 			.is("deleted_at", null)
 			.limit(batchSize);

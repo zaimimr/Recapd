@@ -56,8 +56,34 @@ begin
       raise exception 'missing duration accepted for %',tier;
     exception when insufficient_privilege then null;
     end;
+    begin
+      update public.media_items set storage_path='other/path.jpg' where event_id=album;
+      raise exception 'mutable storage path';
+    exception when insufficient_privilege then null;
+    end;
+    begin
+      update public.media_items set thumbnail_path='other/owner/file.jpg' where storage_path=prefix||tier||'.mp4';
+      raise exception 'cross-album thumbnail accepted';
+    exception when check_violation then null;
+    end;
+    update public.media_items set thumbnail_path=prefix||tier||'_thumb.jpg' where storage_path=prefix||tier||'.mp4';
+    assert found;
+    begin
+      update public.media_items set thumbnail_path=null where storage_path=prefix||tier||'.mp4';
+      raise exception 'existing thumbnail removed';
+    exception when insufficient_privilege then null;
+    end;
+    update public.media_items set visibility='hidden' where storage_path=prefix||tier||'.jpg';
+    assert found;
     reset role;
   end loop;
+  assert (select count(*) from net.requests)=6;
+  assert not exists (
+    select from net.requests
+    where body #>> '{record,storage_path}' is not null or body #>> '{record,id}' is null
+       or headers->>'x-blurhash-signature' is distinct from
+         encode(extensions.hmac('blurhash:' || (headers->>'x-blurhash-time') || ':' || (body #>> '{record,id}'),'test','sha256'),'hex')
+  );
   assert (select count(*) from public.media_items where event_id=album)=6;
 end;
 $$;
