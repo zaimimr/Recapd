@@ -86,3 +86,33 @@ describe("GridTile without a resolvable preview", () => {
 		expect(opacityChain(getByRole("imagebutton"))).not.toContain(0);
 	});
 });
+
+describe("GridTile upload queue controls", () => {
+	it("names the retry, skip and remove buttons for a failed upload", () => {
+		mockUseStorageUrl.mockReturnValue(null);
+		mockUsePhotoThumbnailUrl.mockReturnValue(null);
+		const onRetry = jest.fn();
+		const onSkip = jest.fn();
+		const onRemove = jest.fn();
+		const photo = item({ id: "queued-1", isPending: true, syncStatus: "failed" });
+
+		const { getByLabelText } = render(
+			<GridTile
+				photo={photo}
+				index={0}
+				onPhotoPress={jest.fn()}
+				onRetry={onRetry}
+				onSkip={onSkip}
+				onRemove={onRemove}
+			/>
+		);
+
+		fireEvent.press(getByLabelText("Retry upload"));
+		fireEvent.press(getByLabelText("Skip upload"));
+		fireEvent.press(getByLabelText("Remove upload"));
+
+		expect(onRetry).toHaveBeenCalledWith("queued-1");
+		expect(onSkip).toHaveBeenCalledWith("queued-1");
+		expect(onRemove).toHaveBeenCalledWith("queued-1");
+	});
+});

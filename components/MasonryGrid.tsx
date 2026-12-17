@@ -280,6 +280,8 @@ export function GridTile({
 								<TouchableOpacity
 									style={[styles.actionChip, styles.actionChipPrimary]}
 									onPress={() => onRetry(photo.id)}
+									accessibilityRole="button"
+									accessibilityLabel="Retry upload"
 									hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
 								>
 									<Icon name="refresh-cw" size={11} color="#fff" />
@@ -289,6 +291,8 @@ export function GridTile({
 								<TouchableOpacity
 									style={styles.actionChip}
 									onPress={() => onSkip(photo.id)}
+									accessibilityRole="button"
+									accessibilityLabel="Skip upload"
 									hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
 								>
 									<Icon name="skip-forward" size={10} color="#fff" />
@@ -298,6 +302,8 @@ export function GridTile({
 								<TouchableOpacity
 									style={[styles.actionChip, styles.actionChipDanger]}
 									onPress={() => onRemove(photo.id)}
+									accessibilityRole="button"
+									accessibilityLabel="Remove upload"
 									hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
 								>
 									<Icon name="trash-2" size={10} color="#fff" />

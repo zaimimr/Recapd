@@ -175,7 +175,14 @@ function VideoPlayerContent({
 			/>
 
 			{!nativeControls && allowTapToggle && (
-				<Pressable style={styles.tapSurface} onPress={handleSurfaceTap} />
+				<Pressable
+					style={styles.tapSurface}
+					onPress={handleSurfaceTap}
+					accessibilityRole="button"
+					accessibilityLabel={isPlaying ? "Pause video" : "Play video"}
+					accessibilityElementsHidden={showPlayButton || isError}
+					importantForAccessibility={showPlayButton || isError ? "no" : "auto"}
+				/>
 			)}
 
 			{showSpinner && (
@@ -185,7 +192,12 @@ function VideoPlayerContent({
 			)}
 
 			{!nativeControls && showPlayButton && (
-				<Pressable style={styles.centerOverlay} onPress={handleSurfaceTap}>
+				<Pressable
+					style={styles.centerOverlay}
+					onPress={handleSurfaceTap}
+					accessibilityRole="button"
+					accessibilityLabel="Play video"
+				>
 					<View style={styles.playButton}>
 						<Icon name="play" size={18} color="#fff" style={styles.playIcon} />
 					</View>
@@ -193,7 +205,12 @@ function VideoPlayerContent({
 			)}
 
 			{isError && (
-				<Pressable style={styles.centerOverlay} onPress={handlePlayPause}>
+				<Pressable
+					style={styles.centerOverlay}
+					onPress={handlePlayPause}
+					accessibilityRole="button"
+					accessibilityLabel="Couldn't play video. Retry"
+				>
 					<View style={styles.errorBox}>
 						<Icon name="alert-triangle" size={20} color="#fff" />
 						<Text style={styles.errorText}>Couldn't play video</Text>

@@ -233,6 +233,8 @@ export default function SelectionPhotoViewer({
 					<TouchableOpacity
 						style={styles.headerButton}
 						onPress={onClose}
+						accessibilityRole="button"
+						accessibilityLabel="Close"
 						hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
 					>
 						<Icon name="chevron-down" size={20} color="#fff" />
