@@ -77,8 +77,9 @@ jest.mock("date-fns", () => ({
 	}),
 }));
 
+let mockRandomByte = 0;
 jest.mock("expo-crypto", () => ({
-	getRandomBytesAsync: jest.fn().mockResolvedValue(new Uint8Array(16).fill(0xab)),
+	getRandomBytesAsync: jest.fn(async () => new Uint8Array(16).fill(mockRandomByte++ % 256)),
 }));
 
 jest.mock("@/lib/dateUtils", () => ({
@@ -134,116 +135,98 @@ beforeEach(() => {
 });
 
 describe("host creates a new event", () => {
-	test("generates a join code and leaves expiry to the server", async () => {
-		const insertChain = buildChain({ data: null, error: null });
-		const participantInsertChain = buildChain({ data: null, error: null });
-		const eventFetchChain = buildChain({ data: mockEvent, error: null });
-		const participantsFetchChain = buildChain({
-			data: [{ event_id: mockEvent.id, user_id: "host-1", role: "host" }],
-			error: null,
-		});
-		const hostUserChain = buildChain({
-			data: { subscription_tier: "free", display_name: "Host User" },
-			error: null,
-		});
-		let eventsCallCount = 0;
-		let participantsCallCount = 0;
+	const draft = {
+		title: "Birthday Party",
+		starts_at: "2024-06-01T18:00:00Z",
+		ends_at: "2024-06-01T22:00:00Z",
+	};
 
+	function mockReadBack(event: typeof mockEvent | null) {
+		const insert = jest.fn();
 		supabase.from.mockImplementation((table: string) => {
 			if (table === "events") {
-				eventsCallCount += 1;
-				return eventsCallCount === 1 ? insertChain : eventFetchChain;
+				return {
+					...buildChain({ data: event, error: event ? null : { message: "offline" } }),
+					insert,
+				};
 			}
 			if (table === "event_participants") {
-				participantsCallCount += 1;
-				return participantsCallCount === 1 ? participantInsertChain : participantsFetchChain;
+				return {
+					...buildChain({
+						data: [{ event_id: mockEvent.id, user_id: "host-1", role: "host" }],
+						error: null,
+					}),
+					insert,
+				};
 			}
-			if (table === "users") return hostUserChain;
-			return buildChain();
+			return buildChain({
+				data: { subscription_tier: "free", display_name: "Host User" },
+				error: null,
+			});
 		});
+		return insert;
+	}
 
-		const result = await useEventStore.getState().createEvent(
-			{
-				title: "Birthday Party",
-				starts_at: "2024-06-01T18:00:00Z",
-				ends_at: "2024-06-01T22:00:00Z",
-				created_by_user_id: "host-1",
-			},
-			"host-1"
-		);
+	function createCalls() {
+		return supabase.rpc.mock.calls
+			.filter(([name]: [string]) => name === "create_event_with_host")
+			.map(([, args]: [string, { p_event: Record<string, string> }]) => args.p_event);
+	}
+
+	test("creates the album and host in one server call and leaves expiry to the server", async () => {
+		const insert = mockReadBack(mockEvent);
+		supabase.rpc.mockResolvedValue({ data: "event-1", error: null });
+
+		const result = await useEventStore.getState().createEvent(draft, "host-1");
 
 		expect(result).toBeTruthy();
-		expect(insertChain.insert.mock.calls[0][0]).not.toHaveProperty("expires_at");
-		expect(insertChain.insert).toHaveBeenCalledWith(
+		expect(insert).not.toHaveBeenCalled();
+		const [payload] = createCalls();
+		expect(payload).toEqual(
 			expect.objectContaining({
+				...draft,
 				id: expect.any(String),
 				join_code: expect.any(String),
-			})
-		);
-	});
-
-	test("automatically adds the creator as a host participant", async () => {
-		const insertChain = buildChain({ data: null, error: null });
-		const participantInsertChain = buildChain({ data: null, error: null });
-		const eventFetchChain = buildChain({ data: mockEvent, error: null });
-		const participantsFetchChain = buildChain({
-			data: [{ event_id: mockEvent.id, user_id: "host-1", role: "host" }],
-			error: null,
-		});
-		const hostUserChain = buildChain({
-			data: { subscription_tier: "free", display_name: "Host User" },
-			error: null,
-		});
-		let eventsCallCount = 0;
-		let participantsCallCount = 0;
-
-		supabase.from.mockImplementation((table: string) => {
-			if (table === "events") {
-				eventsCallCount += 1;
-				return eventsCallCount === 1 ? insertChain : eventFetchChain;
-			}
-			if (table === "event_participants") {
-				participantsCallCount += 1;
-				return participantsCallCount === 1 ? participantInsertChain : participantsFetchChain;
-			}
-			if (table === "users") return hostUserChain;
-			return buildChain();
-		});
-
-		await useEventStore.getState().createEvent(
-			{
-				title: "Party",
-				starts_at: "2024-06-01T18:00:00Z",
-				ends_at: "2024-06-01T22:00:00Z",
 				created_by_user_id: "host-1",
-			},
-			"host-1"
-		);
-
-		expect(participantInsertChain.insert).toHaveBeenCalledWith(
-			expect.objectContaining({
-				event_id: expect.any(String),
-				user_id: "host-1",
-				role: "host",
 			})
 		);
+		expect(payload).not.toHaveProperty("expires_at");
 	});
 
-	test("returns null and sets error when creation fails", async () => {
+	test("replays the same album when the response or the read-back is lost", async () => {
 		const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-		supabase.from.mockReturnValue(buildChain({ data: null, error: { message: "DB error" } }));
+		supabase.rpc
+			.mockRejectedValueOnce(new Error("Network request failed"))
+			.mockResolvedValue({ data: "event-1", error: null });
+		mockReadBack(null);
 
-		const result = await useEventStore.getState().createEvent(
-			{
-				title: "Party",
-				starts_at: "2024-06-01T18:00:00Z",
-				ends_at: "2024-06-01T22:00:00Z",
-				created_by_user_id: "host-1",
-			},
-			"host-1"
-		);
+		expect(await useEventStore.getState().createEvent(draft, "host-1")).toBeNull();
+		expect(await useEventStore.getState().createEvent(draft, "host-1")).toBeNull();
+		mockReadBack(mockEvent);
+		expect(await useEventStore.getState().createEvent(draft, "host-1")).toBeTruthy();
 
-		expect(result).toBeNull();
+		const calls = createCalls();
+		expect(calls).toHaveLength(3);
+		expect(new Set(calls.map((call: Record<string, string>) => call.id)).size).toBe(1);
+		expect(new Set(calls.map((call: Record<string, string>) => call.join_code)).size).toBe(1);
+
+		await useEventStore.getState().createEvent(draft, "host-1");
+		expect(createCalls()[3].id).not.toBe(calls[0].id);
+		consoleSpy.mockRestore();
+	});
+
+	test("starts over with a new album id after a rejected create or a changed draft", async () => {
+		const consoleSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+		mockReadBack(null);
+		supabase.rpc.mockResolvedValueOnce({ data: null, error: { code: "23505", message: "dup" } });
+		supabase.rpc.mockResolvedValue({ data: "event-1", error: null });
+
+		expect(await useEventStore.getState().createEvent(draft, "host-1")).toBeNull();
+		await useEventStore.getState().createEvent(draft, "host-1");
+		await useEventStore.getState().createEvent({ ...draft, title: "Other" }, "host-1");
+
+		const ids = createCalls().map((call: Record<string, string>) => call.id);
+		expect(new Set(ids).size).toBe(3);
 		expect(useEventStore.getState().error).toBe("Failed to create event");
 		consoleSpy.mockRestore();
 	});

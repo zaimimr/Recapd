@@ -432,6 +432,12 @@ export interface Database {
 					video_count: number;
 				}[];
 			};
+			create_event_with_host: {
+				Args: {
+					p_event: Record<string, unknown>;
+				};
+				Returns: string;
+			};
 		};
 		Enums: {
 			telemetry_event_kind: TelemetryEventKind;

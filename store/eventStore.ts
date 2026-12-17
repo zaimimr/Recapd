@@ -294,6 +294,7 @@ async function migratePendingUploads() {
 }
 
 let migrating: Promise<void> | null = null;
+let pendingCreation: { requestKey: string; eventId: string; joinCode: string } | null = null;
 async function loadPendingUploads(owner: string): Promise<PendingUpload[]> {
 	migrating ??= migratePendingUploads().finally(() => {
 		migrating = null;
@@ -659,11 +660,18 @@ export const useEventStore = create<EventState>((set, get) => {
 		},
 
 		createEvent: async (eventData, userId) => {
+			const requestKey = JSON.stringify([userId, eventData]);
 			try {
 				set({ isLoading: true, error: null });
 
-				const eventId = await generateUuid();
-				const joinCode = generateJoinCode();
+				if (pendingCreation?.requestKey !== requestKey) {
+					pendingCreation = {
+						requestKey,
+						eventId: await generateUuid(),
+						joinCode: generateJoinCode(),
+					};
+				}
+				const { eventId, joinCode } = pendingCreation;
 
 				const insertData: EventInsert = {
 					id: eventId,
@@ -672,27 +680,19 @@ export const useEventStore = create<EventState>((set, get) => {
 					created_by_user_id: userId,
 				};
 
-				const { error } = await supabase.from("events").insert(insertData);
+				const { error } = await supabase.rpc("create_event_with_host", { p_event: insertData });
 
-				if (error) throw error;
-
-				const participantData: EventParticipantInsert = {
-					event_id: eventId,
-					user_id: userId,
-					role: "host",
-				};
-
-				const { error: participantError } = await supabase
-					.from("event_participants")
-					.insert(participantData);
-
-				if (participantError) throw participantError;
+				if (error) {
+					if (error.code === "23505" || error.code === "42501") pendingCreation = null;
+					throw error;
+				}
 
 				const createdEvent = await get().fetchEventById(eventId);
 				if (!createdEvent) {
 					throw new Error("Created event could not be loaded");
 				}
 
+				pendingCreation = null;
 				set({ isLoading: false });
 				track("event_created");
 				return createdEvent;

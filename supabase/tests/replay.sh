@@ -7,6 +7,6 @@ cd "$(dirname "$0")/../.."
     sed -E '/^(CREATE EXTENSION|create extension) .*pg_(net|cron);/d' "$migration"
     printf '\n'
   done
-  sed -n '1,$p' supabase/tests/media-insert.sql supabase/tests/invite-telemetry.sql
+  sed -n '1,$p' supabase/tests/media-insert.sql supabase/tests/invite-telemetry.sql supabase/tests/create-event.sql
   printf 'rollback;\n'
 } | psql -XqAt -v ON_ERROR_STOP=1 "$@"
