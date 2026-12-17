@@ -5,6 +5,7 @@ import type { MergedMediaItem } from "@/types/media";
 
 const mockUseStorageUrl = jest.fn();
 const mockUsePhotoThumbnailUrl = jest.fn();
+const mockReportStorageUrlFailure = jest.fn();
 
 jest.mock("@shopify/flash-list", () => ({ FlashList: "FlashList" }));
 jest.mock("expo-image", () => ({ Image: "ExpoImage" }));
@@ -13,6 +14,7 @@ jest.mock("@/components/useImageMemoryGuard", () => ({ useImageMemoryGuard: jest
 jest.mock("@/lib/storage", () => ({
 	createVideoThumbnailUri: jest.fn(),
 	getOrCreatePhotoGridThumbnail: jest.fn(),
+	reportStorageUrlFailure: (url: string) => mockReportStorageUrlFailure(url),
 	useStorageUrl: (path: string | null) => mockUseStorageUrl(path),
 	usePhotoThumbnailUrl: (path: string | null) => mockUsePhotoThumbnailUrl(path),
 }));
@@ -44,6 +46,7 @@ function opacityChain(node: { props: { style?: unknown }; parent: unknown } | nu
 beforeEach(() => {
 	mockUseStorageUrl.mockReset().mockReturnValue(null);
 	mockUsePhotoThumbnailUrl.mockReset().mockReturnValue(null);
+	mockReportStorageUrlFailure.mockReset();
 });
 
 describe("GridTile without a resolvable preview", () => {
@@ -84,6 +87,24 @@ describe("GridTile without a resolvable preview", () => {
 		fireEvent(image as never, "error");
 		expect(UNSAFE_queryByType("ExpoImage" as never)).toBeNull();
 		expect(opacityChain(getByRole("imagebutton"))).not.toContain(0);
+	});
+
+	it("asks for a fresh signed URL when the preview fails and shows it once it arrives", () => {
+		mockUseStorageUrl.mockReturnValue("https://signed.example/thumb.jpg?v=1");
+		const photo = item({ thumbnail_path: "event-1/user-1/a_thumb.jpg" });
+		const { UNSAFE_queryByType, rerender } = render(
+			<GridTile photo={photo} index={0} onPhotoPress={jest.fn()} />
+		);
+		fireEvent(UNSAFE_queryByType("ExpoImage" as never) as never, "error");
+		expect(mockReportStorageUrlFailure).toHaveBeenCalledWith(
+			"https://signed.example/thumb.jpg?v=1"
+		);
+
+		mockUseStorageUrl.mockReturnValue("https://signed.example/thumb.jpg?v=2");
+		rerender(<GridTile photo={{ ...photo }} index={0} onPhotoPress={jest.fn()} />);
+		expect(UNSAFE_queryByType("ExpoImage" as never)?.props.source).toEqual({
+			uri: "https://signed.example/thumb.jpg?v=2",
+		});
 	});
 });
 

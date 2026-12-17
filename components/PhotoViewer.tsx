@@ -28,6 +28,7 @@ import {
 	classifyDownloadError,
 	describeDownloadFailure,
 	isPhotoDownloaded,
+	reportStorageUrlFailure,
 	usePhotoThumbnailUrl,
 	useStorageUrl,
 } from "@/lib/storage";
@@ -199,6 +200,7 @@ function ZoomableImage({ photo, thumbnailUri, blurhash, onSingleTap }: ZoomableI
 						placeholder={thumbnailUri ? { uri: thumbnailUri } : blurhash ? { blurhash } : undefined}
 						placeholderContentFit="contain"
 						transition={120}
+						onError={() => reportStorageUrlFailure(photoUri)}
 					/>
 				) : (
 					<View style={styles.loadingState}>

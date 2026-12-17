@@ -19,6 +19,7 @@ import { getAvatarColor } from "@/lib/colors";
 import {
 	createVideoThumbnailUri,
 	getOrCreatePhotoGridThumbnail,
+	reportStorageUrlFailure,
 	usePhotoThumbnailUrl,
 	useStorageUrl,
 } from "@/lib/storage";
@@ -202,7 +203,10 @@ export function GridTile({
 							recyclingKey={photo.id}
 							transition={120}
 							allowDownscaling
-							onError={() => setFailedUri(imageUri)}
+							onError={() => {
+								setFailedUri(imageUri);
+								reportStorageUrlFailure(imageUri);
+							}}
 						/>
 					</Animated.View>
 				) : blurhash ? (

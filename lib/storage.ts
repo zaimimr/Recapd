@@ -11,7 +11,7 @@ import {
 } from "expo-file-system/legacy";
 import * as ImageManipulator from "expo-image-manipulator";
 import * as VideoThumbnails from "expo-video-thumbnails";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MediaItemInsert, MediaItemWithUser } from "@/types/database";
 import { safeDate } from "./dateUtils";
 import { logger } from "./logger";
@@ -32,7 +32,14 @@ const SIGNED_URL_TTL_SECONDS = 60 * 60;
 const SIGNED_URL_REFRESH_BUFFER_MS = 60 * 1000;
 const TUS_PHOTO_TIMEOUT_MS = 30 * 60 * 1000;
 const TUS_VIDEO_TIMEOUT_MS = 60 * 60 * 1000;
-const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
+interface SignedUrl {
+	url: string;
+	expiresAt: number;
+}
+
+const signedUrlCache = new Map<string, SignedUrl>();
+const signedUrlRequests = new Map<string, Promise<SignedUrl>>();
+const signedUrlFailureListeners = new Set<(url: string) => void>();
 const PHOTO_THUMBNAIL_TRANSFORM = {
 	width: 720,
 	height: 720,
@@ -875,20 +882,10 @@ function getSignedUrlCacheKey(storagePath: string, options?: ResolveStorageUrlOp
 	return JSON.stringify([storagePath, options?.transform ?? null, options?.bucket ?? null]);
 }
 
-export async function resolveStorageUrl(
+async function createSignedUrl(
 	storagePath: string,
 	options?: ResolveStorageUrlOptions
-): Promise<string> {
-	if (storagePath.startsWith("http")) {
-		return storagePath;
-	}
-
-	const cacheKey = getSignedUrlCacheKey(storagePath, options);
-	const cached = signedUrlCache.get(cacheKey);
-	if (cached && cached.expiresAt - Date.now() > SIGNED_URL_REFRESH_BUFFER_MS) {
-		return cached.url;
-	}
-
+): Promise<SignedUrl> {
 	const bucket = options?.bucket ?? getBucketForPath(storagePath);
 	const { data, error } = await supabase.storage
 		.from(bucket)
@@ -915,72 +912,134 @@ export async function resolveStorageUrl(
 		throw error || new Error("Signed URL was not returned");
 	}
 
-	const signedUrl = {
+	return {
 		url: data.signedUrl,
 		expiresAt: Date.now() + SIGNED_URL_TTL_SECONDS * 1000,
 	};
-	signedUrlCache.set(cacheKey, signedUrl);
-	return signedUrl.url;
+}
+
+function resolveSignedUrl(
+	storagePath: string,
+	options?: ResolveStorageUrlOptions
+): Promise<SignedUrl> {
+	const cacheKey = getSignedUrlCacheKey(storagePath, options);
+	const cached = signedUrlCache.get(cacheKey);
+	if (cached && cached.expiresAt - Date.now() > SIGNED_URL_REFRESH_BUFFER_MS) {
+		return Promise.resolve(cached);
+	}
+
+	const pending = signedUrlRequests.get(cacheKey);
+	if (pending) {
+		return pending;
+	}
+
+	const request = createSignedUrl(storagePath, options)
+		.then((signedUrl) => {
+			signedUrlCache.set(cacheKey, signedUrl);
+			return signedUrl;
+		})
+		.finally(() => {
+			signedUrlRequests.delete(cacheKey);
+		});
+	signedUrlRequests.set(cacheKey, request);
+	return request;
+}
+
+export async function resolveStorageUrl(
+	storagePath: string,
+	options?: ResolveStorageUrlOptions
+): Promise<string> {
+	if (storagePath.startsWith("http")) {
+		return storagePath;
+	}
+
+	return (await resolveSignedUrl(storagePath, options)).url;
+}
+
+export function reportStorageUrlFailure(url: string): void {
+	for (const [cacheKey, cached] of signedUrlCache) {
+		if (cached.url === url) {
+			signedUrlCache.delete(cacheKey);
+		}
+	}
+	for (const listener of [...signedUrlFailureListeners]) {
+		listener(url);
+	}
 }
 
 export function useStorageUrl(
 	storagePath?: string | null,
 	options?: ResolveStorageUrlOptions
 ): string | null {
-	const [resolvedUrl, setResolvedUrl] = useState<string | null>(
-		storagePath?.startsWith("http") ? storagePath : null
-	);
-	const _transformKey = JSON.stringify(options?.transform ?? null);
+	const signedPath = storagePath && !storagePath.startsWith("http") ? storagePath : null;
+	const cacheKey = signedPath ? getSignedUrlCacheKey(signedPath, options) : null;
+	const [resolved, setResolved] = useState<{ cacheKey: string; url: string } | null>(null);
+	const optionsRef = useRef(options);
+	optionsRef.current = options;
 
 	useEffect(() => {
+		if (!signedPath || !cacheKey) {
+			return;
+		}
+
 		let isCancelled = false;
+		let hasRecovered = false;
+		let currentUrl: string | null = null;
+		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
-		if (!storagePath) {
-			setResolvedUrl(null);
-			return () => {
-				isCancelled = true;
-			};
-		}
-
-		if (storagePath.startsWith("http")) {
-			setResolvedUrl(storagePath);
-			return () => {
-				isCancelled = true;
-			};
-		}
-
-		resolveStorageUrl(storagePath, options)
-			.then((url) => {
-				if (!isCancelled) {
-					setResolvedUrl(url);
-				}
-			})
-			.catch((error) => {
-				logger.error("Failed to resolve storage URL", error, {
-					storagePath,
-					transform: options?.transform ?? null,
+		const sign = () => {
+			resolveSignedUrl(signedPath, optionsRef.current)
+				.then(({ url, expiresAt }) => {
+					if (isCancelled) {
+						return;
+					}
+					currentUrl = url;
+					setResolved({ cacheKey, url });
+					refreshTimer = setTimeout(
+						sign,
+						Math.max(expiresAt - Date.now() - SIGNED_URL_REFRESH_BUFFER_MS, 0)
+					);
+				})
+				.catch((error) => {
+					logger.error("Failed to resolve storage URL", error, {
+						storagePath: signedPath,
+						transform: optionsRef.current?.transform ?? null,
+					});
 				});
-				if (!isCancelled) {
-					setResolvedUrl(null);
-				}
-			});
+		};
+
+		const handleFailure = (failedUrl: string) => {
+			if (hasRecovered || failedUrl !== currentUrl) {
+				return;
+			}
+			hasRecovered = true;
+			clearTimeout(refreshTimer);
+			sign();
+		};
+
+		signedUrlFailureListeners.add(handleFailure);
+		sign();
 
 		return () => {
 			isCancelled = true;
+			clearTimeout(refreshTimer);
+			signedUrlFailureListeners.delete(handleFailure);
 		};
-	}, [storagePath, options]);
+	}, [signedPath, cacheKey]);
 
-	return resolvedUrl;
+	if (!signedPath) {
+		return storagePath ?? null;
+	}
+
+	return resolved?.cacheKey === cacheKey ? resolved.url : null;
 }
+
+const PHOTO_THUMBNAIL_OPTIONS: ResolveStorageUrlOptions = { transform: PHOTO_THUMBNAIL_TRANSFORM };
 
 export function usePhotoThumbnailUrl(storagePath?: string | null): string | null {
 	return useStorageUrl(
 		storagePath,
-		supportsPhotoThumbnailTransform(storagePath)
-			? {
-					transform: PHOTO_THUMBNAIL_TRANSFORM,
-				}
-			: undefined
+		supportsPhotoThumbnailTransform(storagePath) ? PHOTO_THUMBNAIL_OPTIONS : undefined
 	);
 }
 

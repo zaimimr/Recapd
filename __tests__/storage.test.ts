@@ -54,7 +54,7 @@ jest.mock("@/lib/tusUpload", () => ({
 }));
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { renderHook, waitFor } from "@testing-library/react-native";
+import { act, renderHook, waitFor } from "@testing-library/react-native";
 import { deleteAsync, downloadAsync, getInfoAsync } from "expo-file-system/legacy";
 import * as VideoThumbnails from "expo-video-thumbnails";
 import {
@@ -65,9 +65,11 @@ import {
 	getDownloadFileName,
 	isPhotoDownloaded,
 	markPhotoDownloaded,
+	reportStorageUrlFailure,
 	resolveStorageUrl,
 	uploadMedia,
 	usePhotoThumbnailUrl,
+	useStorageUrl,
 	useVideoPlaybackUri,
 } from "@/lib/storage";
 import { supabase } from "@/lib/supabase";
@@ -434,6 +436,120 @@ describe("storage", () => {
 			});
 			expect(mockCreateSignedUrl).toHaveBeenCalledWith(failingPath, 60 * 60, undefined);
 			expect(mockGetPublicUrl).not.toHaveBeenCalled();
+		});
+	});
+
+	describe("useStorageUrl", () => {
+		function mockSigning() {
+			let count = 0;
+			const mockCreateSignedUrl = jest.fn().mockImplementation(async (path: string) => {
+				count += 1;
+				return { data: { signedUrl: `https://cdn.example.com/${path}?v=${count}` }, error: null };
+			});
+			mockedSupabase.storage.from.mockReturnValue({ createSignedUrl: mockCreateSignedUrl });
+			return mockCreateSignedUrl;
+		}
+
+		afterEach(() => {
+			jest.useRealTimers();
+		});
+
+		it("shares one in-flight signing request for the same path", async () => {
+			const mockCreateSignedUrl = mockSigning();
+
+			const urls = await Promise.all([
+				resolveStorageUrl("hook/shared.jpg"),
+				resolveStorageUrl("hook/shared.jpg"),
+			]);
+
+			expect(urls[0]).toBe(urls[1]);
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(1);
+		});
+
+		it("never returns the previous path's URL after the path changes", async () => {
+			const mockCreateSignedUrl = mockSigning();
+			const { result, rerender } = renderHook(({ path }: { path: string }) => useStorageUrl(path), {
+				initialProps: { path: "hook/first.jpg" },
+			});
+			await waitFor(() => {
+				expect(result.current).toBe("https://cdn.example.com/hook/first.jpg?v=1");
+			});
+
+			let finishSigning: (value: unknown) => void = () => {};
+			mockCreateSignedUrl.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						finishSigning = resolve;
+					})
+			);
+			rerender({ path: "hook/second.jpg" });
+
+			expect(result.current).toBeNull();
+
+			await act(async () => {
+				finishSigning({
+					data: { signedUrl: "https://cdn.example.com/hook/second.jpg" },
+					error: null,
+				});
+			});
+			expect(result.current).toBe("https://cdn.example.com/hook/second.jpg");
+		});
+
+		it("does not sign again when a transformed photo re-renders", async () => {
+			const mockCreateSignedUrl = mockSigning();
+			const { result, rerender } = renderHook(() => usePhotoThumbnailUrl("hook/stable.jpg"));
+			rerender({});
+			rerender({});
+
+			await waitFor(() => {
+				expect(result.current).toBe("https://cdn.example.com/hook/stable.jpg?v=1");
+			});
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(1);
+		});
+
+		it("re-signs a mounted URL before it expires", async () => {
+			jest.useFakeTimers();
+			const mockCreateSignedUrl = mockSigning();
+			const { result } = renderHook(() => useStorageUrl("hook/expiring.jpg"));
+			await act(async () => {
+				await jest.advanceTimersByTimeAsync(0);
+			});
+			expect(result.current).toBe("https://cdn.example.com/hook/expiring.jpg?v=1");
+
+			await act(async () => {
+				await jest.advanceTimersByTimeAsync(58 * 60 * 1000);
+			});
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(1);
+
+			await act(async () => {
+				await jest.advanceTimersByTimeAsync(60 * 1000);
+			});
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(2);
+			expect(result.current).toBe("https://cdn.example.com/hook/expiring.jpg?v=2");
+		});
+
+		it("re-signs once when the image fails to load and never loops", async () => {
+			const mockCreateSignedUrl = mockSigning();
+			const { result } = renderHook(() => useStorageUrl("hook/broken.jpg"));
+			await waitFor(() => {
+				expect(result.current).toBe("https://cdn.example.com/hook/broken.jpg?v=1");
+			});
+
+			act(() => {
+				reportStorageUrlFailure("https://cdn.example.com/hook/broken.jpg?v=1");
+			});
+			await waitFor(() => {
+				expect(result.current).toBe("https://cdn.example.com/hook/broken.jpg?v=2");
+			});
+
+			act(() => {
+				reportStorageUrlFailure("https://cdn.example.com/hook/broken.jpg?v=2");
+			});
+			await act(async () => {
+				await Promise.resolve();
+			});
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(2);
+			expect(result.current).toBe("https://cdn.example.com/hook/broken.jpg?v=2");
 		});
 	});
 
