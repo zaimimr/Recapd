@@ -1,3 +1,4 @@
+jest.mock("@/lib/activeProfile", () => ({ hasActiveProfile: jest.fn().mockResolvedValue(true) }));
 jest.mock("@/lib/supabase", () => {
 	const buildChain = (finalValue: any = { data: null, error: null }): any => {
 		const chain: any = {};

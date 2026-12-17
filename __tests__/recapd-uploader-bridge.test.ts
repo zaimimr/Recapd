@@ -1,3 +1,6 @@
+jest.mock("@/store/authStore", () => ({
+	useAuthStore: { getState: () => ({ user: { id: "user1", auth_user_id: "subject" } }) },
+}));
 const mockConfigure = jest.fn(async (..._args: any[]) => {});
 const mockGetSession = jest.fn();
 const mockRefreshSession = jest.fn();
@@ -11,6 +14,7 @@ jest.mock("recapd-uploader", () => ({
 		getQueueState: jest.fn(async () => ({ items: [] })),
 		retry: jest.fn(),
 		kick: jest.fn(),
+		addTokenRefreshedListener: jest.fn(),
 		addProgressListener: jest.fn(() => ({ remove: jest.fn() })),
 		addCompletedListener: jest.fn(() => ({ remove: jest.fn() })),
 		addFailedListener: jest.fn(() => ({ remove: jest.fn() })),
@@ -44,6 +48,7 @@ import { refreshUploaderConfig } from "@/lib/recapdUploaderBridge";
 function freshSession(accessToken: string, refreshToken: string, secondsUntilExpiry: number) {
 	return {
 		session: {
+			user: { id: "subject" },
 			access_token: accessToken,
 			refresh_token: refreshToken,
 			expires_at: Math.floor(Date.now() / 1000) + secondsUntilExpiry,
@@ -106,4 +111,18 @@ describe("refreshUploaderConfig single-flight", () => {
 
 		expect(mockRefreshSession).toHaveBeenCalledTimes(2);
 	});
+});
+
+it("does not configure or enqueue uploads for a different subject", async () => {
+	jest.clearAllMocks();
+	const { enqueueRecapdUploads } = require("@/lib/recapdUploaderBridge");
+	const { RecapdUploader } = require("recapd-uploader");
+	const data = freshSession("other-token", "refresh", 3600);
+	data.session.user.id = "different";
+	mockGetSession.mockResolvedValue({ data });
+	await expect(enqueueRecapdUploads([{ userId: "user1" }])).rejects.toThrow(
+		"Upload session changed"
+	);
+	expect(mockConfigure).not.toHaveBeenCalled();
+	expect(RecapdUploader.enqueue).not.toHaveBeenCalled();
 });

@@ -1,5 +1,7 @@
 import { RecapdUploader, type UploadItemInput } from "recapd-uploader";
+import { useAuthStore } from "@/store/authStore";
 import type { MediaItemInsert, MediaItemWithUser } from "@/types/database";
+import { hasActiveProfile } from "./activeProfile";
 import { logger } from "./logger";
 import { addUploadBreadcrumb, captureSentryMessage } from "./sentry";
 import { supabase } from "./supabase";
@@ -191,6 +193,9 @@ export function installNativeTokenAdoption(): void {
 	RecapdUploader.addTokenRefreshedListener(async ({ accessToken, refreshToken }) => {
 		if (!accessToken || !refreshToken) return;
 		try {
+			const { data, error } = await supabase.auth.getUser(accessToken);
+			if (error || !data.user || data.user.id !== useAuthStore.getState().user?.auth_user_id)
+				return;
 			await supabase.auth.setSession({
 				access_token: accessToken,
 				refresh_token: refreshToken,
@@ -268,7 +273,12 @@ async function performConfigRefresh(): Promise<void> {
 		const refreshToken = session?.refresh_token;
 		const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? "";
 		const anonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? "";
-		if (bearer && supabaseUrl && anonKey) {
+		if (
+			bearer &&
+			supabaseUrl &&
+			anonKey &&
+			session?.user.id === useAuthStore.getState().user?.auth_user_id
+		) {
 			await configureRecapdUploader({ supabaseUrl, anonKey, bearerToken: bearer, refreshToken });
 			logger.info("[up] configured", { secondsLeft });
 		} else {
@@ -287,6 +297,11 @@ export async function enqueueRecapdUploads(items: RecapdUploaderItemArgs[]): Pro
 	if (items.length === 0) return;
 	installListenersOnce();
 	await refreshUploaderConfig();
+	if (
+		items.some((item) => item.userId !== items[0].userId) ||
+		!(await hasActiveProfile(items[0].userId))
+	)
+		throw new Error("Upload session changed");
 	const inputs: UploadItemInput[] = items.map((item) => {
 		pendingMeta.set(item.uploadId, {
 			uploadId: item.uploadId,

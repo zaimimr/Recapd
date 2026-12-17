@@ -1,3 +1,5 @@
+jest.mock("@/lib/activeProfile", () => ({ hasActiveProfile: jest.fn().mockResolvedValue(true) }));
+
 import type { CustomerInfo, PurchasesOffering, PurchasesPackage } from "react-native-purchases";
 import type { BillingProvider } from "@/lib/billing/provider";
 

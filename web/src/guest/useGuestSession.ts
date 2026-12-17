@@ -1,5 +1,5 @@
 import type { Session } from "@supabase/supabase-js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { decideJoinOutcome, decideScreen, validateDisplayName } from "./joinFlow";
 import { guestSupabase } from "./supabase";
 import type { GuestEvent } from "./types";
@@ -49,7 +49,8 @@ async function isParticipantOf(eventId: string, profileId: string): Promise<bool
 }
 
 async function currentSession(): Promise<Session | null> {
-	const { data } = await guestSupabase.auth.getSession();
+	const { data, error } = await guestSupabase.auth.getSession();
+	if (error) throw error;
 	return data.session;
 }
 
@@ -91,44 +92,61 @@ async function resolveInitial(code: string): Promise<GuestState> {
 export function useGuestSession(code: string) {
 	const [state, setState] = useState<GuestState>({ screen: "loading" });
 
+	const revision = useRef(0);
+	const joining = useRef(false);
 	useEffect(() => {
-		let cancelled = false;
-		resolveInitial(code)
-			.then((next) => {
-				if (!cancelled) setState(next);
-			})
-			.catch(() => {
-				if (!cancelled) setState({ screen: "error" });
-			});
+		const resolve = () => {
+			const ticket = ++revision.current;
+			setState({ screen: "loading" });
+			void resolveInitial(code)
+				.then((next) => {
+					if (ticket === revision.current) setState(next);
+				})
+				.catch(() => {
+					if (ticket === revision.current) setState({ screen: "error" });
+				});
+		};
+		resolve();
+		let subject: string | null = null;
+		const { data } = guestSupabase.auth.onAuthStateChange((event, session) => {
+			const previous = subject;
+			subject = session?.user.id ?? null;
+			if (event === "INITIAL_SESSION") return;
+			if (session && previous === subject) {
+				setState((current) =>
+					current.screen === "gallery" && current.session.user.id === session.user.id
+						? { ...current, session }
+						: current
+				);
+				return;
+			}
+			if (event === "SIGNED_IN" && joining.current && !previous) return;
+			if (event === "SIGNED_OUT" || previous !== subject) resolve();
+		});
 		return () => {
-			cancelled = true;
+			revision.current++;
+			data.subscription.unsubscribe();
 		};
 	}, [code]);
-
-	useEffect(() => {
-		const { data } = guestSupabase.auth.onAuthStateChange((_event, session) => {
-			if (!session) return;
-			setState((current) =>
-				current.screen === "gallery" && current.session.user.id === session.user.id
-					? { ...current, session }
-					: current
-			);
-		});
-		return () => data.subscription.unsubscribe();
-	}, []);
 
 	const join = useCallback(async (event: GuestEvent, rawName: string): Promise<string | null> => {
 		const check = validateDisplayName(rawName);
 		if (!check.ok) return check.message;
 		try {
+			joining.current = true;
+			const ticket = revision.current;
 			const session = await ensureSession();
 			const profileId = await ensureProfile(session.user.id, check.name);
+			if (ticket !== revision.current || (await currentSession())?.user.id !== session.user.id)
+				throw new Error("Session changed");
 			const { error } = await guestSupabase.from("event_participants").insert({
 				event_id: event.id,
 				user_id: profileId,
 				role: "guest",
 				nickname: null,
 			});
+			if (ticket !== revision.current || (await currentSession())?.user.id !== session.user.id)
+				throw new Error("Session changed");
 			const outcome = decideJoinOutcome(error);
 			if (outcome === "full") {
 				setState({ screen: "full", event });
@@ -139,6 +157,8 @@ export function useGuestSession(code: string) {
 			return null;
 		} catch {
 			return "Could not join right now. Please try again.";
+		} finally {
+			joining.current = false;
 		}
 	}, []);
 

@@ -182,7 +182,7 @@ async function getUserByAuthUserId(authUserId: string): Promise<User | null> {
 		throw error;
 	}
 
-	return (data as User | null) ?? null;
+	return data?.auth_user_id === authUserId ? (data as User) : null;
 }
 
 async function syncPrivateUserData(userId: string, updates: UserPrivateDataUpdate): Promise<void> {
@@ -217,41 +217,10 @@ async function syncPrivateUserData(userId: string, updates: UserPrivateDataUpdat
 	}
 }
 
-async function linkLegacyProfile(deviceId: string, authUserId: string): Promise<User | null> {
-	const { data: privateRecord, error: privateError } = await supabase
-		.from("user_private_data")
-		.select("user_id")
-		.eq("device_id", deviceId)
-		.maybeSingle();
-
-	if (privateError) {
-		throw privateError;
-	}
-
-	if (!privateRecord?.user_id) {
-		return null;
-	}
-
-	const { data, error } = await supabase
-		.from("users")
-		.update({
-			auth_user_id: authUserId,
-			last_seen_at: new Date().toISOString(),
-		})
-		.eq("id", privateRecord.user_id)
-		.is("auth_user_id", null)
-		.select("*")
-		.maybeSingle();
-
-	if (error) {
-		throw error;
-	}
-
-	if (data) {
-		return data as User;
-	}
-
-	return getUserByAuthUserId(authUserId);
+async function subjectIsCurrent(id: string) {
+	const { data, error } = await supabase.auth.getSession();
+	if (error) throw error;
+	return data.session?.user.id === id;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -279,10 +248,11 @@ export const useAuthStore = create<AuthState>()(
 						set({ deviceId });
 
 						const authUserId = session.user.id;
-						let user = await getUserByAuthUserId(authUserId);
-
-						if (!user) {
-							user = await linkLegacyProfile(deviceId, authUserId);
+						if (get().user?.auth_user_id !== authUserId) set({ user: null });
+						const user = await getUserByAuthUserId(authUserId);
+						if (!(await subjectIsCurrent(authUserId))) {
+							set({ user: null, isLoading: false, isInitialized: true });
+							return;
 						}
 
 						if (user) {
@@ -309,14 +279,14 @@ export const useAuthStore = create<AuthState>()(
 							}
 
 							set({
-								user,
+								user: (await subjectIsCurrent(authUserId)) ? user : null,
 								isLoading: false,
 								isInitialized: true,
 							});
 							return;
 						}
 
-						set({ user: get().user, isLoading: false, isInitialized: true });
+						set({ user: null, isLoading: false, isInitialized: true });
 					} catch (error) {
 						if (isStaleRefreshTokenError(error)) {
 							logger.warn("Auth initialization recovered from stale session", error);
@@ -352,7 +322,9 @@ export const useAuthStore = create<AuthState>()(
 					set({ deviceId });
 
 					const authUserId = session.user.id;
+					if (get().user?.auth_user_id !== authUserId) set({ user: null });
 					const existingUser = await getUserByAuthUserId(authUserId);
+					if (!(await subjectIsCurrent(authUserId))) throw new Error("Session changed");
 					if (existingUser) {
 						set({ user: existingUser, isLoading: false });
 						return existingUser;
@@ -375,6 +347,7 @@ export const useAuthStore = create<AuthState>()(
 
 					await syncPrivateUserData(createdUser.id, { device_id: deviceId });
 
+					if (!(await subjectIsCurrent(authUserId))) throw new Error("Session changed");
 					set({ user: createdUser, isLoading: false });
 					return createdUser;
 				} catch (error) {
@@ -412,7 +385,7 @@ export const useAuthStore = create<AuthState>()(
 				} catch (error) {
 					logger.warn("Supabase sign out failed", error);
 				} finally {
-					set({ user: null, isInitialized: false });
+					set({ user: null, isInitialized: true, isLoading: false });
 				}
 			},
 		}),

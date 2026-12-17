@@ -18,7 +18,6 @@ import {
 	getOfferings,
 	getSubscriptionStatus,
 	getYearlyPackage,
-	isRevenueCatConfigured,
 	type PurchaseResult,
 	presentCustomerCenter,
 	presentPaywall,
@@ -93,8 +92,6 @@ function resolveUserId(userId: string | null): string | null {
 }
 
 async function ensureRevenueCatConfigured(userId: string | null): Promise<boolean> {
-	if (isRevenueCatConfigured()) return true;
-
 	const resolvedUserId = resolveUserId(userId);
 	if (!resolvedUserId) return false;
 
@@ -155,8 +152,11 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 	error: null,
 
 	initialize: async (userId: string) => {
-		set({ userId });
-
+		if (get().userId !== userId) {
+			listenerCleanup?.();
+			listenerCleanup = null;
+			set({ ...useSubscriptionStore.getInitialState(), userId });
+		}
 		if (get().isLoading) return;
 		if (get().isInitialized && get().userId === userId && !get().error) return;
 
@@ -165,8 +165,10 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 		try {
 			const plans = await fetchSubscriptionPlanCatalog();
 			const { entitlementId } = getProPlanRevenueCatConfig(plans);
+			if (get().userId !== userId) return;
 			set({ plans });
 			const configured = await configureRevenueCat(userId);
+			if (get().userId !== userId) return;
 
 			if (!configured) {
 				const bootstrapError = getLastRevenueCatError() || "Failed to configure RevenueCat";
@@ -181,6 +183,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 			}
 
 			const [customerInfo, offerings] = await Promise.all([getCustomerInfo(), getOfferings()]);
+			if (get().userId !== userId) return;
 			const bootstrapError = getLastRevenueCatError();
 
 			if (offerings) {
@@ -192,6 +195,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 				const status = getSubscriptionStatus(customerInfo, entitlementId);
 
 				await syncSubscriptionToDatabase(userId, customerInfo, entitlementId);
+				if (get().userId !== userId) return;
 
 				set({
 					isPro,
@@ -209,6 +213,7 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 				}
 
 				listenerCleanup = setupCustomerInfoListener((updatedInfo) => {
+					if (get().userId !== userId) return;
 					const newIsPro = checkProEntitlement(updatedInfo, entitlementId);
 					const newStatus = getSubscriptionStatus(updatedInfo, entitlementId);
 

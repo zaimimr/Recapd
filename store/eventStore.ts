@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 import { create } from "zustand";
+import { hasActiveProfile } from "@/lib/activeProfile";
 import { track } from "@/lib/analytics";
 import { SUBSCRIPTIONS_ENABLED } from "@/lib/billing/config";
 import { safeDate } from "@/lib/dateUtils";
@@ -1333,6 +1334,7 @@ export const useEventStore = create<EventState>((set, get) => {
 			set({ isLoading: true, error: null });
 
 			try {
+				if (!(await hasActiveProfile(userId))) throw new Error("Session changed");
 				const { data, error } = await supabase.functions.invoke("cleanup-expired-events", {
 					body: { event_id: eventId },
 				});

@@ -549,12 +549,43 @@ describe("changing display name", () => {
 });
 
 describe("logging out", () => {
-	test("clears user session and requires re-initialization", async () => {
+	test("clears the session without blocking the signed-out screen", async () => {
 		useAuthStore.setState({ user: mockUser, isInitialized: true });
 
 		await useAuthStore.getState().logout();
 
 		expect(useAuthStore.getState().user).toBeNull();
-		expect(useAuthStore.getState().isInitialized).toBe(false);
+		expect(useAuthStore.getState().isInitialized).toBe(true);
+	});
+});
+
+describe("session subject changes", () => {
+	test("a new session with no profile cannot inherit the previous user", async () => {
+		useAuthStore.setState({ user: mockUser, isInitialized: true });
+		supabase.auth.getSession.mockResolvedValue({
+			data: { session: { user: { id: "other" } } },
+			error: null,
+		});
+		await useAuthStore.getState().initializeAuth();
+		expect(useAuthStore.getState().user).toBeNull();
+		expect(supabase.from).not.toHaveBeenCalledWith("user_private_data");
+	});
+	test("a network failure after a subject change cannot revive the old user", async () => {
+		useAuthStore.setState({ user: mockUser, isInitialized: true });
+		supabase.auth.getSession.mockResolvedValue({
+			data: { session: { user: { id: "other" } } },
+			error: null,
+		});
+		supabase.from.mockReturnValue(buildChain({ data: null, error: { message: "offline" } }));
+		await useAuthStore.getState().initializeAuth();
+		expect(useAuthStore.getState().user).toBeNull();
+	});
+	test("a late profile read cannot overwrite the next subject", async () => {
+		supabase.auth.getSession
+			.mockResolvedValueOnce({ data: { session: { user: { id: "auth-user-1" } } }, error: null })
+			.mockResolvedValue({ data: { session: { user: { id: "second" } } }, error: null });
+		supabase.from.mockReturnValue(buildChain({ data: mockUser, error: null }));
+		await useAuthStore.getState().initializeAuth();
+		expect(useAuthStore.getState().user).toBeNull();
 	});
 });

@@ -82,7 +82,23 @@ function RootLayout() {
 	}, [error]);
 
 	useEffect(() => {
-		initializeAuth();
+		void initializeAuth();
+		const {
+			data: { subscription },
+		} = supabase.auth.onAuthStateChange((event, session) => {
+			const current = useAuthStore.getState();
+			if (!current.isInitialized || event === "INITIAL_SESSION") return;
+			if (current.user && current.user.auth_user_id !== session?.user.id) {
+				useAuthStore.setState({ user: null });
+				void useEventStore.getState().initializePendingUploads(null);
+				useEventStore.setState({ events: [], currentEvent: null, mediaItems: [] });
+				useSubscriptionStore.setState(useSubscriptionStore.getInitialState());
+			}
+			if (session && current.user?.auth_user_id !== session.user.id && !current.isLoading) {
+				setTimeout(() => void initializeAuth(), 0);
+			}
+		});
+		return () => subscription.unsubscribe();
 	}, [initializeAuth]);
 
 	useEffect(() => {
@@ -160,10 +176,14 @@ function RootLayoutNav() {
 		let cancelled = false;
 
 		const configureWith = async (
-			session: { access_token?: string; refresh_token?: string } | null | undefined,
+			session:
+				| { user: { id: string }; access_token?: string; refresh_token?: string }
+				| null
+				| undefined,
 			source: string
 		) => {
-			if (cancelled) return;
+			if (cancelled || !session || session.user.id !== useAuthStore.getState().user?.auth_user_id)
+				return;
 			const bearer = session?.access_token;
 			const refreshToken = session?.refresh_token;
 			const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL ?? "";

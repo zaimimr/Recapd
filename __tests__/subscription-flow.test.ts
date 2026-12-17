@@ -1,3 +1,5 @@
+jest.mock("@/lib/activeProfile", () => ({ hasActiveProfile: jest.fn().mockResolvedValue(true) }));
+
 import type { CustomerInfo } from "react-native-purchases";
 
 process.env.EXPO_PUBLIC_REVENUECAT_IOS_KEY = "test-ios-key";
@@ -278,6 +280,14 @@ describe("lib/subscription", () => {
 	});
 
 	describe("purchasePackage", () => {
+		test("a stale profile cannot initiate a purchase", async () => {
+			const { hasActiveProfile } = require("@/lib/activeProfile");
+			const { configureRevenueCat, purchasePackage } = require("@/lib/subscription");
+			await configureRevenueCat("user-1");
+			hasActiveProfile.mockResolvedValueOnce(false);
+			expect((await purchasePackage({})).success).toBe(false);
+			expect(mockPurchasePackage).not.toHaveBeenCalled();
+		});
 		it("returns success with customerInfo on successful purchase", async () => {
 			mockConfigure.mockResolvedValue(undefined);
 			mockPurchasePackage.mockResolvedValue({ customerInfo: proCustomerInfo });

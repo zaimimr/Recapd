@@ -10,6 +10,7 @@ import Purchases, {
 } from "react-native-purchases";
 import RevenueCatUI, { PAYWALL_RESULT } from "react-native-purchases-ui";
 import { logger } from "@/lib/logger";
+import { hasActiveProfile } from "../activeProfile";
 import { SUBSCRIPTIONS_ENABLED } from "./config";
 import type {
 	BillingProvider,
@@ -228,7 +229,7 @@ export const revenueCatProvider: BillingProvider = {
 	},
 
 	async purchasePackage(pkg: PurchasesPackage): Promise<PurchaseResult> {
-		if (!isConfigured) {
+		if (!isConfigured || !(await hasActiveProfile(currentUserId))) {
 			return { success: false, error: "RevenueCat not configured" };
 		}
 
@@ -276,7 +277,7 @@ export const revenueCatProvider: BillingProvider = {
 	},
 
 	async restorePurchases(entitlementId?: string | null): Promise<PurchaseResult> {
-		if (!isConfigured) {
+		if (!isConfigured || !(await hasActiveProfile(currentUserId))) {
 			return { success: false, error: "RevenueCat not configured" };
 		}
 
@@ -328,7 +329,7 @@ export const revenueCatProvider: BillingProvider = {
 	): Promise<PaywallResult> {
 		const context = describeOffering(offering);
 
-		if (!isConfigured) {
+		if (!isConfigured || !(await hasActiveProfile(currentUserId))) {
 			return {
 				presented: false,
 				purchased: false,
@@ -382,7 +383,7 @@ export const revenueCatProvider: BillingProvider = {
 	): Promise<PaywallResult> {
 		const context = describeOffering(offering);
 
-		if (!isConfigured) {
+		if (!isConfigured || !(await hasActiveProfile(currentUserId))) {
 			return {
 				presented: false,
 				purchased: false,

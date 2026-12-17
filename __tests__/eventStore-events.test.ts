@@ -1,3 +1,4 @@
+jest.mock("@/lib/activeProfile", () => ({ hasActiveProfile: jest.fn().mockResolvedValue(true) }));
 jest.mock("@/lib/supabase", () => {
 	const buildChain = (finalValue: any = { data: null, error: null }): any => {
 		const chain: any = {};
@@ -731,6 +732,12 @@ describe("host deletes an event", () => {
 		expect(supabase.storage.from).not.toHaveBeenCalled();
 		expect(useEventStore.getState().events).toHaveLength(0);
 		expect(useEventStore.getState().currentEvent).toBeNull();
+	});
+	test("a mismatched session cannot invoke host deletion", async () => {
+		const { hasActiveProfile } = require("@/lib/activeProfile");
+		hasActiveProfile.mockResolvedValueOnce(false);
+		expect(await useEventStore.getState().deleteEvent("event-1", "host-1")).toBe(false);
+		expect(supabase.functions.invoke).not.toHaveBeenCalled();
 	});
 	test("denied requests cannot remove the event", async () => {
 		supabase.functions.invoke.mockResolvedValueOnce({ data: { success: false }, error: null });
