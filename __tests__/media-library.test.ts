@@ -497,6 +497,35 @@ describe("pickMediaFromLibrary", () => {
 		expect(result.media[0].creationTime).toBe(new Date("2024-01-15T14:30:00").getTime());
 	});
 
+	it("does not keep the GPS position from the photo", async () => {
+		mockLaunchImageLibrary.mockResolvedValue({
+			canceled: false,
+			assets: [
+				{
+					uri: "file:///gps.jpg",
+					fileName: "gps.jpg",
+					width: 1920,
+					height: 1080,
+					type: "image",
+					duration: null,
+					exif: {
+						DateTimeOriginal: "2024:01:15 14:30:00",
+						GPSLatitude: 59.91,
+						GPSLatitudeRef: "N",
+						GPSLongitude: 10.75,
+						GPSLongitudeRef: "E",
+					},
+				},
+			],
+		});
+
+		const result = await pickMediaFromLibrary();
+
+		expect(result.media[0]).not.toHaveProperty("latitude");
+		expect(result.media[0]).not.toHaveProperty("longitude");
+		expect(JSON.stringify(result.media[0])).not.toContain("59.91");
+	});
+
 	it("falls back to Date.now() when EXIF is missing", async () => {
 		const before = Date.now();
 		mockLaunchImageLibrary.mockResolvedValue({

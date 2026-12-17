@@ -318,8 +318,6 @@ function toPickResult(
 
 	const media = validAssets.map((asset, index) => {
 		let creationTime = Date.now();
-		let latitude: number | undefined;
-		let longitude: number | undefined;
 
 		if (asset.exif) {
 			const exifDate =
@@ -331,13 +329,6 @@ function toPickResult(
 				if (!Number.isNaN(parsed) && parsed > 0 && parsed <= 8640000000000000) {
 					creationTime = parsed;
 				}
-			}
-
-			const rawLat = asset.exif.GPSLatitude;
-			const rawLng = asset.exif.GPSLongitude;
-			if (typeof rawLat === "number" && typeof rawLng === "number") {
-				latitude = asset.exif.GPSLatitudeRef === "S" ? -rawLat : rawLat;
-				longitude = asset.exif.GPSLongitudeRef === "W" ? -rawLng : rawLng;
 			}
 		}
 
@@ -354,8 +345,6 @@ function toPickResult(
 			duration: durationToMs(asset.duration || 0),
 			fileSize: asset.fileSize,
 			mediaType: (isVideo ? "video" : "photo") as "photo" | "video",
-			latitude,
-			longitude,
 		};
 	});
 
