@@ -15,6 +15,20 @@ jest.mock("@/lib/subscription", () => ({
 	purchasePackage: (pkg: unknown) => mockPurchasePackage(pkg),
 }));
 
+const mockStorage = new Map<string, string>();
+jest.mock("@react-native-async-storage/async-storage", () => ({
+	__esModule: true,
+	default: {
+		getItem: jest.fn(async (key: string) => mockStorage.get(key) ?? null),
+		setItem: jest.fn(async (key: string, value: string) => {
+			mockStorage.set(key, value);
+		}),
+		removeItem: jest.fn(async (key: string) => {
+			mockStorage.delete(key);
+		}),
+	},
+}));
+
 jest.mock("@/lib/logger", () => ({
 	logger: {
 		error: jest.fn(),
@@ -25,7 +39,12 @@ jest.mock("@/lib/logger", () => ({
 }));
 
 import type { PurchasesPackage } from "react-native-purchases";
-import { getEventPassPackage, purchaseEventPass, redeemEventPass } from "@/lib/eventPass";
+import {
+	getEventPassPackage,
+	hasPendingEventPass,
+	purchaseEventPass,
+	redeemEventPass,
+} from "@/lib/eventPass";
 
 const EVENT_ID = "11111111-1111-1111-1111-111111111111";
 const BASE_URL = "https://zfrpwfuihfpoqyexbwng.supabase.co";
@@ -92,18 +111,49 @@ describe("eventPass", () => {
 	});
 
 	it("does not redeem when the purchase is cancelled", async () => {
+		mockFetchOnce(402, { success: false, code: "no_purchase" });
 		mockPurchasePackage.mockResolvedValue({ success: false, userCancelled: true });
 		await expect(purchaseEventPass(EVENT_ID, PACKAGE)).resolves.toEqual({
 			ok: false,
 			reason: "cancelled",
 		});
-		expect(global.fetch).not.toHaveBeenCalled();
+		expect(global.fetch).toHaveBeenCalledTimes(1);
+		await expect(hasPendingEventPass(EVENT_ID)).resolves.toBe(false);
 	});
 
 	it("redeems after a successful purchase", async () => {
+		mockFetchOnce(402, { success: false, code: "no_purchase" });
 		mockPurchasePackage.mockResolvedValue({ success: true });
 		mockFetchOnce(200, { success: true });
 		await expect(purchaseEventPass(EVENT_ID, PACKAGE)).resolves.toEqual({ ok: true });
 		expect(mockPurchasePackage).toHaveBeenCalledWith(PACKAGE);
+		await expect(hasPendingEventPass(EVENT_ID)).resolves.toBe(false);
+	});
+
+	it("uses an earlier unredeemed payment instead of charging again", async () => {
+		mockFetchOnce(200, { success: true });
+		await expect(purchaseEventPass(EVENT_ID, PACKAGE)).resolves.toEqual({ ok: true });
+		expect(mockPurchasePackage).not.toHaveBeenCalled();
+	});
+
+	it("recovers one unlock for one payment after the provider outlasts every retry", async () => {
+		mockFetchOnce(402, { success: false, code: "no_purchase" });
+		mockPurchasePackage.mockResolvedValue({ success: true });
+		for (let i = 0; i < 3; i++) mockFetchOnce(402, { success: false, code: "no_purchase" });
+		const first = purchaseEventPass(EVENT_ID, PACKAGE);
+		await jest.advanceTimersByTimeAsync(4000);
+		await expect(first).resolves.toEqual({ ok: false, reason: "not_redeemed" });
+		await expect(hasPendingEventPass(EVENT_ID)).resolves.toBe(true);
+
+		mockFetchOnce(402, { success: false, code: "no_purchase" });
+		await expect(purchaseEventPass(EVENT_ID, PACKAGE)).resolves.toEqual({
+			ok: false,
+			reason: "not_redeemed",
+		});
+
+		mockFetchOnce(200, { success: true });
+		await expect(purchaseEventPass(EVENT_ID, PACKAGE)).resolves.toEqual({ ok: true });
+		expect(mockPurchasePackage).toHaveBeenCalledTimes(1);
+		await expect(hasPendingEventPass(EVENT_ID)).resolves.toBe(false);
 	});
 });

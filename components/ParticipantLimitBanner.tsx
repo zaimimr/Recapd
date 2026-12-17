@@ -5,7 +5,12 @@ import { Button, Card } from "@/components/ui";
 import Icon from "@/components/ui/Icon";
 import { radius, space, theme, type } from "@/constants/theme";
 import { track } from "@/lib/analytics";
-import { getEventPassPackage, purchaseEventPass } from "@/lib/eventPass";
+import {
+	getEventPassPackage,
+	hasPendingEventPass,
+	purchaseEventPass,
+	redeemEventPass,
+} from "@/lib/eventPass";
 import { useSubscriptionPlans, useSubscriptionStore } from "@/store/subscriptionStore";
 import { getParticipantLimit, getParticipantWarningThreshold } from "@/types/subscription";
 
@@ -49,6 +54,24 @@ export default function ParticipantLimitBanner({
 		};
 	}, [isHost, isVisible]);
 
+	useEffect(() => {
+		if (!isHost || hostIsPro) {
+			return;
+		}
+		let active = true;
+		hasPendingEventPass(eventId)
+			.then((pending) => (pending ? redeemEventPass(eventId) : null))
+			.then((outcome) => {
+				if (active && outcome?.ok) {
+					onEventPassActivated();
+				}
+			})
+			.catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [isHost, hostIsPro, eventId, onEventPassActivated]);
+
 	if (!isVisible) return null;
 
 	const handleBuyEventPass = async () => {
@@ -69,7 +92,7 @@ export default function ParticipantLimitBanner({
 		Alert.alert(
 			outcome.reason === "not_redeemed" ? "Payment received" : "Purchase failed",
 			outcome.reason === "not_redeemed"
-				? "We couldn't unlock the album yet. Pull to refresh in a minute, or contact support."
+				? "We couldn't unlock the album yet. Tap Unlock again in a minute. You won't be charged twice."
 				: (outcome.message ?? "Please try again.")
 		);
 	};

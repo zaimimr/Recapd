@@ -5,8 +5,6 @@ const jsonHeaders = {
 };
 
 const EVENT_PASS_PRODUCT_IDS = ["recapd_event_pass", "event_pass"];
-const EVENT_PASS_RETENTION_DAYS = 60;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface RequestBody {
 	event_id?: string;
@@ -148,18 +146,17 @@ Deno.serve(async (req) => {
 			});
 		}
 
-		const { data: usedRows, error: usedError } = await service
-			.from("events")
-			.select("event_pass_transaction_id")
-			.in("event_pass_transaction_id", transactionIds);
+		const { data: redemption, error: redeemError } = await service.rpc("redeem_event_pass", {
+			p_event_id: eventId,
+			p_user_id: callerProfile.id,
+			p_transaction_ids: transactionIds,
+		});
 
-		if (usedError) {
-			throw new Error(`Failed to check used passes: ${usedError.message}`);
+		if (redeemError) {
+			throw new Error(`Failed to activate Event Pass: ${redeemError.message}`);
 		}
 
-		const used = new Set((usedRows ?? []).map((row) => row.event_pass_transaction_id));
-		const transactionId = transactionIds.find((id) => !used.has(id));
-		if (!transactionId) {
+		if (redemption?.status === "no_unused_purchase") {
 			return jsonResponse(402, {
 				success: false,
 				code: "no_unused_purchase",
@@ -167,30 +164,14 @@ Deno.serve(async (req) => {
 			});
 		}
 
-		const retentionEnd = new Date(event.ends_at).getTime() + EVENT_PASS_RETENTION_DAYS * DAY_MS;
-		const newExpiresAt = new Date(
-			Math.max(new Date(event.expires_at).getTime(), retentionEnd)
-		).toISOString();
-
-		const { data: updated, error: updateError } = await service
-			.from("events")
-			.update({
-				event_pass_at: new Date().toISOString(),
-				event_pass_transaction_id: transactionId,
-				expires_at: newExpiresAt,
-			})
-			.eq("id", eventId)
-			.is("event_pass_at", null)
-			.select("id");
-
-		if (updateError) {
-			throw new Error(`Failed to activate Event Pass: ${updateError.message}`);
+		if (redemption?.status !== "activated" && redemption?.status !== "already_active") {
+			return jsonResponse(404, { success: false, error: "Event not found" });
 		}
 
 		return jsonResponse(200, {
 			success: true,
-			already_active: (updated ?? []).length === 0,
-			expires_at: newExpiresAt,
+			already_active: redemption.status === "already_active",
+			expires_at: redemption.expires_at,
 		});
 	} catch (error) {
 		console.error("redeem-event-pass error", error);
