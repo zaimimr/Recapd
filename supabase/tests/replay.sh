@@ -1,0 +1,12 @@
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+{
+  printf 'begin;\n'
+  sed -n '1,$p' supabase/tests/platform.sql
+  for migration in supabase/migrations/*.sql; do
+    sed -E '/^(CREATE EXTENSION|create extension) .*pg_(net|cron);/d' "$migration"
+    printf '\n'
+  done
+  sed -n '1,$p' supabase/tests/media-insert.sql
+  printf 'rollback;\n'
+} | psql -XqAt -v ON_ERROR_STOP=1 "$@"

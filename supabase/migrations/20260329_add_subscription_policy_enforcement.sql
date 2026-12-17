@@ -257,6 +257,21 @@ GRANT EXECUTE ON FUNCTION get_effective_video_duration_limit(UUID, UUID) TO anon
 GRANT EXECUTE ON FUNCTION can_insert_media_item_for_event(UUID, UUID, TEXT, INTEGER) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION get_event_preview(TEXT) TO anon, authenticated;
 
+CREATE OR REPLACE FUNCTION can_create_host_participation(target_event_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.events e
+    WHERE e.id = target_event_id
+      AND e.created_by_user_id = public.current_user_profile_id()
+  );
+$$;
+
 DROP POLICY IF EXISTS "Users can join events as themselves" ON event_participants;
 CREATE POLICY "Users can join events as themselves"
   ON event_participants FOR INSERT
