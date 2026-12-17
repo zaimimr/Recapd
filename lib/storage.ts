@@ -1071,15 +1071,30 @@ export async function deleteCachedDownload(uri: string): Promise<void> {
 	}
 }
 
-export async function isPhotoDownloaded(mediaItemId: string): Promise<boolean> {
+async function readDownloadedIds(): Promise<string[]> {
 	const data = await AsyncStorage.getItem(DOWNLOADED_PHOTOS_KEY);
-	const downloadedIds: string[] = data ? JSON.parse(data) : [];
+	if (!data) return [];
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(data);
+	} catch (error) {
+		logger.warn("Save history is malformed, treating it as empty", error);
+		return [];
+	}
+	if (!Array.isArray(parsed)) {
+		logger.warn("Save history has an unexpected shape, treating it as empty");
+		return [];
+	}
+	return parsed.filter((id): id is string => typeof id === "string");
+}
+
+export async function isPhotoDownloaded(mediaItemId: string): Promise<boolean> {
+	const downloadedIds = await readDownloadedIds();
 	return downloadedIds.includes(mediaItemId);
 }
 
 export async function markPhotoDownloaded(mediaItemId: string): Promise<void> {
-	const data = await AsyncStorage.getItem(DOWNLOADED_PHOTOS_KEY);
-	const downloadedIds: string[] = data ? JSON.parse(data) : [];
+	const downloadedIds = await readDownloadedIds();
 	if (!downloadedIds.includes(mediaItemId)) {
 		downloadedIds.push(mediaItemId);
 		await AsyncStorage.setItem(DOWNLOADED_PHOTOS_KEY, JSON.stringify(downloadedIds));
@@ -1087,7 +1102,5 @@ export async function markPhotoDownloaded(mediaItemId: string): Promise<void> {
 }
 
 export async function getDownloadedPhotoIds(): Promise<Set<string>> {
-	const data = await AsyncStorage.getItem(DOWNLOADED_PHOTOS_KEY);
-	const downloadedIds: string[] = data ? JSON.parse(data) : [];
-	return new Set(downloadedIds);
+	return new Set(await readDownloadedIds());
 }

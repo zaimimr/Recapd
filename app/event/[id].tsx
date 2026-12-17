@@ -444,12 +444,21 @@ export default function EventScreen() {
 		if (mediaItems.length === 0 || downloadingAll) return;
 
 		setDownloadingAll(true);
+		try {
+			await saveAllToCameraRoll();
+		} catch (error) {
+			logger.error("Bulk save failed before finishing", error, { eventId: id });
+			Alert.alert("Couldn't Save", "Something went wrong. Please try again.");
+		} finally {
+			setDownloadingAll(false);
+		}
+	}
 
+	async function saveAllToCameraRoll() {
 		// Only download media from other users (not my own uploads)
 		const othersMedia = mediaItems.filter((p) => p.uploaded_by_user_id !== user?.id);
 
 		if (othersMedia.length === 0) {
-			setDownloadingAll(false);
 			Alert.alert("No Media to Download", "There is no media from other guests to download");
 			return;
 		}
@@ -459,7 +468,6 @@ export default function EventScreen() {
 		const skippedCount = othersMedia.length - mediaToDownload.length;
 
 		if (mediaToDownload.length === 0) {
-			setDownloadingAll(false);
 			Alert.alert(
 				"Already Downloaded",
 				`All ${othersMedia.length} media items from other guests are already in your camera roll`
@@ -471,7 +479,6 @@ export default function EventScreen() {
 		if (estimatedBytes > 0) {
 			const budget = await checkDiskBudget(estimatedBytes);
 			if (!budget.ok) {
-				setDownloadingAll(false);
 				Alert.alert(
 					"Storage Full",
 					`Saving these needs about ${formatBytes(budget.requiredBytes)}, but only ${formatBytes(
@@ -522,8 +529,6 @@ export default function EventScreen() {
 				});
 			}
 		}
-
-		setDownloadingAll(false);
 
 		const remaining = mediaToDownload.length - successCount;
 		const savedLine =

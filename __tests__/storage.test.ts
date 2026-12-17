@@ -585,8 +585,31 @@ describe("storage", () => {
 			expect(result).toBeInstanceOf(Set);
 			expect(result.size).toBe(0);
 		});
-	});
 
+		it("returns empty Set when the stored history is malformed JSON", async () => {
+			mockedAsyncStorage.getItem.mockResolvedValue("{not json");
+
+			const result = await getDownloadedPhotoIds();
+
+			expect(result.size).toBe(0);
+		});
+
+		it("keeps only string IDs when the stored history has the wrong shape", async () => {
+			mockedAsyncStorage.getItem.mockResolvedValue(JSON.stringify(["a", 7, null]));
+			expect([...(await getDownloadedPhotoIds())]).toEqual(["a"]);
+
+			mockedAsyncStorage.getItem.mockResolvedValue(JSON.stringify({ a: true }));
+			expect((await getDownloadedPhotoIds()).size).toBe(0);
+		});
+
+		it("rejects on a storage read failure and reads again once storage recovers", async () => {
+			mockedAsyncStorage.getItem.mockRejectedValueOnce(new Error("storage unavailable"));
+			await expect(getDownloadedPhotoIds()).rejects.toThrow("storage unavailable");
+
+			mockedAsyncStorage.getItem.mockResolvedValue(JSON.stringify(["a"]));
+			expect((await getDownloadedPhotoIds()).has("a")).toBe(true);
+		});
+	});
 
 	describe("useVideoPlaybackUri", () => {
 		beforeEach(() => {
@@ -626,6 +649,5 @@ describe("storage", () => {
 				expect(result.current).toBe("https://cdn.example.com/signed/video.mp4");
 			});
 		});
-
 	});
 });
