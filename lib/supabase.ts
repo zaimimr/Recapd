@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createClient } from "@supabase/supabase-js";
+import { Platform } from "react-native";
 import type { Database } from "@/types/database";
 
 // Note: URL polyfill removed - React Native 0.81+ has built-in URL support
@@ -37,8 +38,16 @@ async function readSecureItem(key: string): Promise<string | null> {
 	return SecureStore.getItemAsync(key, secureStoreOptions).catch(() => null);
 }
 
+function hasNoBrowserStorage(): boolean {
+	return Platform.OS === "web" && typeof window === "undefined";
+}
+
 export const authStorage = {
 	async getItem(key: string) {
+		if (hasNoBrowserStorage()) {
+			return null;
+		}
+
 		const [secureValue, asyncValue] = await Promise.all([
 			readSecureItem(key),
 			AsyncStorage.getItem(key),
@@ -50,6 +59,10 @@ export const authStorage = {
 		return secureValue ?? asyncValue;
 	},
 	async setItem(key: string, value: string) {
+		if (hasNoBrowserStorage()) {
+			return;
+		}
+
 		if (SecureStore) {
 			await SecureStore.setItemAsync(key, value, secureStoreOptions).catch(() => undefined);
 		}
@@ -57,6 +70,10 @@ export const authStorage = {
 		await AsyncStorage.setItem(key, value);
 	},
 	async removeItem(key: string) {
+		if (hasNoBrowserStorage()) {
+			return;
+		}
+
 		if (SecureStore) {
 			await SecureStore.deleteItemAsync(key, secureStoreOptions).catch(() => undefined);
 		}
