@@ -48,7 +48,7 @@ interface MasonryGridProps {
 	onScroll?: (offsetY: number) => void;
 }
 
-function GridTile({
+export function GridTile({
 	photo,
 	index,
 	onPhotoPress,
@@ -122,10 +122,12 @@ function GridTile({
 
 	const isHeic = /\.(heic|heif)$/i.test(photo.storage_path);
 	const legacyTransformPath =
-		!photo.isPending && !photo.thumbnail_path && !isHeic ? photo.storage_path : null;
+		!photo.isPending && !photo.thumbnail_path && !isHeic && !isVideo ? photo.storage_path : null;
 	const legacyTransformUrl = usePhotoThumbnailUrl(legacyTransformPath);
 
-	const imageUri = (() => {
+	const [failedUri, setFailedUri] = useState<string | null>(null);
+
+	const resolvedUri = (() => {
 		if (photo.isPending) {
 			if (isVideo) {
 				return photo.localThumbnailUri || generatedThumbnailUri || null;
@@ -135,6 +137,7 @@ function GridTile({
 
 		return signedThumbnailUrl || legacyTransformUrl;
 	})();
+	const imageUri = resolvedUri && resolvedUri !== failedUri ? resolvedUri : null;
 
 	const arrival = useRef(new Animated.Value(photo.isPending ? 1 : 0)).current;
 	const hasArrived = useRef(false);
@@ -157,22 +160,7 @@ function GridTile({
 	const uploaderInitial = photo.uploader?.display_name?.charAt(0).toUpperCase();
 
 	return (
-		<Animated.View
-			style={[
-				styles.tileShell,
-				{
-					opacity: arrival,
-					transform: [
-						{
-							scale: arrival.interpolate({
-								inputRange: [0, 1],
-								outputRange: [0.94, 1],
-							}),
-						},
-					],
-				},
-			]}
-		>
+		<View style={styles.tileShell}>
 			<TouchableOpacity
 				activeOpacity={0.9}
 				style={styles.tile}
@@ -187,18 +175,36 @@ function GridTile({
 				onPress={() => onPhotoPress(photo, index)}
 			>
 				{imageUri ? (
-					<Image
-						source={{ uri: imageUri }}
-						style={[styles.media, photo.isPending && styles.pendingImage]}
-						placeholder={blurhash ? { blurhash } : undefined}
-						placeholderContentFit="cover"
-						contentFit="cover"
-						cachePolicy="disk"
-						priority="low"
-						recyclingKey={photo.id}
-						transition={120}
-						allowDownscaling
-					/>
+					<Animated.View
+						style={[
+							styles.media,
+							{
+								opacity: arrival,
+								transform: [
+									{
+										scale: arrival.interpolate({
+											inputRange: [0, 1],
+											outputRange: [0.94, 1],
+										}),
+									},
+								],
+							},
+						]}
+					>
+						<Image
+							source={{ uri: imageUri }}
+							style={[styles.media, photo.isPending && styles.pendingImage]}
+							placeholder={blurhash ? { blurhash } : undefined}
+							placeholderContentFit="cover"
+							contentFit="cover"
+							cachePolicy="disk"
+							priority="low"
+							recyclingKey={photo.id}
+							transition={120}
+							allowDownscaling
+							onError={() => setFailedUri(imageUri)}
+						/>
+					</Animated.View>
 				) : blurhash ? (
 					<Image
 						style={styles.media}
@@ -301,7 +307,7 @@ function GridTile({
 					</View>
 				)}
 			</TouchableOpacity>
-		</Animated.View>
+		</View>
 	);
 }
 

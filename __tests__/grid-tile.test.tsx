@@ -1,0 +1,88 @@
+import { fireEvent, render } from "@testing-library/react-native";
+import { StyleSheet } from "react-native";
+import { GridTile } from "@/components/MasonryGrid";
+import type { MergedMediaItem } from "@/types/media";
+
+const mockUseStorageUrl = jest.fn();
+const mockUsePhotoThumbnailUrl = jest.fn();
+
+jest.mock("@shopify/flash-list", () => ({ FlashList: "FlashList" }));
+jest.mock("expo-image", () => ({ Image: "ExpoImage" }));
+jest.mock("@expo/vector-icons/Feather", () => "Feather");
+jest.mock("@/components/useImageMemoryGuard", () => ({ useImageMemoryGuard: jest.fn() }));
+jest.mock("@/lib/storage", () => ({
+	createVideoThumbnailUri: jest.fn(),
+	getOrCreatePhotoGridThumbnail: jest.fn(),
+	useStorageUrl: (path: string | null) => mockUseStorageUrl(path),
+	usePhotoThumbnailUrl: (path: string | null) => mockUsePhotoThumbnailUrl(path),
+}));
+
+function item(overrides: Partial<MergedMediaItem>): MergedMediaItem {
+	return {
+		id: "media-1",
+		event_id: "event-1",
+		storage_path: "event-1/user-1/a.heic",
+		thumbnail_path: null,
+		media_type: "photo",
+		isPending: false,
+		...overrides,
+	} as MergedMediaItem;
+}
+
+function opacityChain(node: { props: { style?: unknown }; parent: unknown } | null): number[] {
+	const values: number[] = [];
+	let current = node as { props: { style?: unknown }; parent: unknown } | null;
+	while (current) {
+		const opacity = (StyleSheet.flatten(current.props.style as never) as { opacity?: unknown })
+			?.opacity;
+		if (typeof opacity === "number") values.push(opacity);
+		current = current.parent as typeof current;
+	}
+	return values;
+}
+
+beforeEach(() => {
+	mockUseStorageUrl.mockReset().mockReturnValue(null);
+	mockUsePhotoThumbnailUrl.mockReset().mockReturnValue(null);
+});
+
+describe("GridTile without a resolvable preview", () => {
+	it.each([
+		["HEIC photo", item({})],
+		["video", item({ media_type: "video", storage_path: "event-1/user-1/a.mp4" })],
+	])("keeps a published %s visible and pressable", (_label, photo) => {
+		const onPress = jest.fn();
+		const { getByRole } = render(<GridTile photo={photo} index={3} onPhotoPress={onPress} />);
+		const button = getByRole("imagebutton");
+		expect(opacityChain(button)).not.toContain(0);
+		fireEvent.press(button);
+		expect(onPress).toHaveBeenCalledWith(photo, 3);
+	});
+
+	it("never requests a photo transform for a video", () => {
+		render(
+			<GridTile
+				photo={item({ media_type: "video", storage_path: "event-1/user-1/a.mp4" })}
+				index={0}
+				onPhotoPress={jest.fn()}
+			/>
+		);
+		expect(mockUsePhotoThumbnailUrl).toHaveBeenCalledWith(null);
+	});
+
+	it("falls back to the placeholder when the signed preview fails to load", () => {
+		mockUseStorageUrl.mockReturnValue("https://signed.example/thumb.jpg");
+		const { UNSAFE_queryByType, getByRole } = render(
+			<GridTile
+				photo={item({ thumbnail_path: "event-1/user-1/a_thumb.jpg" })}
+				index={0}
+				onPhotoPress={jest.fn()}
+			/>
+		);
+		const image = UNSAFE_queryByType("ExpoImage" as never);
+		expect(image).not.toBeNull();
+		fireEvent(image as never, "error");
+		expect(UNSAFE_queryByType("ExpoImage" as never)).toBeNull();
+		expect(opacityChain(getByRole("imagebutton"))).not.toContain(0);
+	});
+});
