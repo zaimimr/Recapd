@@ -458,6 +458,14 @@ export const useSubscriptionStore = create<SubscriptionState>((set, get) => ({
 		}
 
 		const offering = await resolvePaywallOffering(get, set);
+		const storeError = offering ? null : getLastRevenueCatError();
+		if (storeError) {
+			logger.warn("Paywall check skipped, store returned no plans", storeError, {
+				reason: "store_unavailable",
+				platform: Platform.OS,
+			});
+			return false;
+		}
 		const { entitlementId } = getProPlanRevenueCatConfig(get().plans);
 		const result = await presentPaywallIfNeeded(offering, entitlementId);
 		track("paywall_result", {

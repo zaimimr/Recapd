@@ -948,6 +948,22 @@ describe("store/subscriptionStore", () => {
 			expect(mockPresentPaywallIfNeeded).not.toHaveBeenCalled();
 		});
 
+		it("skips the automatic prompt when the store cannot return plans", async () => {
+			mockConfigure.mockResolvedValue(undefined);
+			mockGetCustomerInfo.mockResolvedValue(freeCustomerInfo);
+			mockGetOfferings.mockResolvedValue(null);
+
+			const store = getStore();
+			await store.getState().initialize("user-1");
+			mockGetOfferings.mockRejectedValue(new Error("Billing is not available"));
+			mockPresentPaywallIfNeeded.mockClear();
+
+			const result = await store.getState().showPaywallIfNeeded("event_created");
+
+			expect(result).toBe(false);
+			expect(mockPresentPaywallIfNeeded).not.toHaveBeenCalled();
+		});
+
 		it("syncs to database after successful paywall purchase", async () => {
 			mockConfigure.mockResolvedValue(undefined);
 			mockGetCustomerInfo
