@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 struct StagingWindow {
   private(set) var reserved = Set<String>()
@@ -50,12 +51,18 @@ func removeLocationMetadata(at url: URL) -> Bool {
   guard let destination = CGImageDestinationCreateWithURL(
     output as CFURL, type, CGImageSourceGetCount(source), nil
   ) else { return false }
-  let options = [
-    kCGImageDestinationMetadata: CGImageMetadataCreateMutable(),
-    kCGImageDestinationMergeMetadata: kCFBooleanTrue as Any,
-    kCGImageMetadataShouldExcludeGPS: kCFBooleanTrue as Any,
-  ] as CFDictionary
-  guard CGImageDestinationCopyImageSource(destination, source, options, nil) else { return false }
+  if UTType(type as String) == .png {
+    let withoutLocation = [kCGImagePropertyGPSDictionary: kCFNull as Any] as CFDictionary
+    CGImageDestinationAddImageFromSource(destination, source, 0, withoutLocation)
+    guard CGImageDestinationFinalize(destination) else { return false }
+  } else {
+    let options = [
+      kCGImageDestinationMetadata: CGImageMetadataCreateMutable(),
+      kCGImageDestinationMergeMetadata: kCFBooleanTrue as Any,
+      kCGImageMetadataShouldExcludeGPS: kCFBooleanTrue as Any,
+    ] as CFDictionary
+    guard CGImageDestinationCopyImageSource(destination, source, options, nil) else { return false }
+  }
   return (try? FileManager.default.replaceItemAt(url, withItemAt: output)) != nil
 }
 
