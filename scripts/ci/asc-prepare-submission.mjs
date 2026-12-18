@@ -149,6 +149,16 @@ async function versionRecord(version) {
 		return editable.id;
 	}
 
+	const staged = data.find((entry) => entry.attributes.appStoreState === "READY_FOR_REVIEW");
+
+	if (staged && (await unstage(staged.id))) {
+		console.log(`renaming staged ${staged.attributes.versionString} to ${version}`);
+		await asc("PATCH", `/v1/appStoreVersions/${staged.id}`, {
+			data: { type: "appStoreVersions", id: staged.id, attributes: { versionString: version } },
+		});
+		return staged.id;
+	}
+
 	console.log(`creating version ${version}`);
 	const created = await asc("POST", "/v1/appStoreVersions", {
 		data: {
@@ -159,6 +169,53 @@ async function versionRecord(version) {
 	});
 
 	return created.data.id;
+}
+
+async function unstage(versionId) {
+	const drafts = await asc(
+		"GET",
+		`/v1/reviewSubmissions?filter[app]=${APP_ID}&filter[state]=READY_FOR_REVIEW&limit=10`
+	);
+
+	for (const draft of drafts.data) {
+		if (draft.attributes.submittedDate) continue;
+		const items = await asc(
+			"GET",
+			`/v1/reviewSubmissions/${draft.id}/items?include=appStoreVersion&limit=50`
+		);
+		const item = items.data.find(
+			(entry) => entry.relationships?.appStoreVersion?.data?.id === versionId
+		);
+		if (!item) continue;
+		console.log("taking the earlier staged version out of the unsubmitted submission");
+		await asc("DELETE", `/v1/reviewSubmissionItems/${item.id}`);
+		return true;
+	}
+
+	return false;
+}
+
+async function addToSubmission(submissionId, versionId) {
+	try {
+		await asc("POST", "/v1/reviewSubmissionItems", {
+			data: {
+				type: "reviewSubmissionItems",
+				relationships: {
+					reviewSubmission: { data: { type: "reviewSubmissions", id: submissionId } },
+					appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
+				},
+			},
+		});
+	} catch (failure) {
+		if (
+			failure.errors.some((error) => error.code === "STATE_ERROR.ITEM_PART_OF_ANOTHER_SUBMISSION")
+		) {
+			console.log("the version already belongs to a submission");
+			return;
+		}
+
+		throw failure;
+	}
 }
 
 async function writeReleaseNotes(versionId, notes) {
@@ -188,6 +245,12 @@ async function stageSubmission(versionId) {
 	const existing = open.data[0];
 
 	if (existing) {
+		if (existing.attributes.state === "READY_FOR_REVIEW" && !existing.attributes.submittedDate) {
+			console.log("adding the version to the unsubmitted submission that is already open");
+			await addToSubmission(existing.id, versionId);
+			return existing;
+		}
+
 		console.log(`a submission is already open (${existing.attributes.state}), leaving it alone`);
 		return existing;
 	}
@@ -200,26 +263,7 @@ async function stageSubmission(versionId) {
 		},
 	});
 
-	try {
-		await asc("POST", "/v1/reviewSubmissionItems", {
-			data: {
-				type: "reviewSubmissionItems",
-				relationships: {
-					reviewSubmission: { data: { type: "reviewSubmissions", id: submission.data.id } },
-					appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
-				},
-			},
-		});
-	} catch (failure) {
-		if (
-			failure.errors.some((error) => error.code === "STATE_ERROR.ITEM_PART_OF_ANOTHER_SUBMISSION")
-		) {
-			console.log("the version already belongs to another submission");
-			return submission.data;
-		}
-
-		throw failure;
-	}
+	await addToSubmission(submission.data.id, versionId);
 
 	return submission.data;
 }
