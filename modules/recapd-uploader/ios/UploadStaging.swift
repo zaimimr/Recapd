@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 
 struct StagingWindow {
   private(set) var reserved = Set<String>()
@@ -35,4 +36,24 @@ struct StagedFile {
     }
     try FileManager.default.moveItem(at: partial, to: url)
   }
+}
+
+func removeLocationMetadata(at url: URL) -> Bool {
+  guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+        let type = CGImageSourceGetType(source),
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        properties[kCGImagePropertyGPSDictionary] != nil
+  else { return false }
+  let output = url.appendingPathExtension("nogps")
+  defer { try? FileManager.default.removeItem(at: output) }
+  guard let destination = CGImageDestinationCreateWithURL(
+    output as CFURL, type, CGImageSourceGetCount(source), nil
+  ) else { return false }
+  let options = [
+    kCGImageDestinationMetadata: CGImageMetadataCreateMutable(),
+    kCGImageDestinationMergeMetadata: kCFBooleanTrue as Any,
+    kCGImageMetadataShouldExcludeGPS: kCFBooleanTrue as Any,
+  ] as CFDictionary
+  guard CGImageDestinationCopyImageSource(destination, source, options, nil) else { return false }
+  return (try? FileManager.default.replaceItemAt(url, withItemAt: output)) != nil
 }
