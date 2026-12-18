@@ -14,7 +14,7 @@ export function resolveTimeZone(raw: string | undefined | null): string {
 	}
 }
 
-export function formatDateLabel(startsAt: string, timeZone: string): string {
+export function formatDateLabel(startsAt: string, timeZone: string, hour12 = true): string {
 	const start = new Date(startsAt);
 	const date = start.toLocaleDateString("en-US", {
 		weekday: "short",
@@ -23,7 +23,12 @@ export function formatDateLabel(startsAt: string, timeZone: string): string {
 		timeZone,
 	});
 	const time = start
-		.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone })
+		.toLocaleTimeString(
+			"en-US",
+			hour12
+				? { hour: "numeric", minute: "2-digit", timeZone }
+				: { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }
+		)
 		.replace(/\u202f/g, " ");
 	return `${date} · ${time}`;
 }

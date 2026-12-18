@@ -15,6 +15,7 @@ function single(value: unknown): string | undefined {
 export async function loadKitData(query: {
 	code?: unknown;
 	tz?: unknown;
+	clock?: unknown;
 }): Promise<KitData | null> {
 	const code = normalizeCode(single(query.code));
 	if (!code) return null;
@@ -25,7 +26,8 @@ export async function loadKitData(query: {
 		title: event.title,
 		dateLabel: formatDateLabel(
 			event.starts_at,
-			resolveTimeZone(event.timezone ?? single(query.tz))
+			resolveTimeZone(event.timezone ?? single(query.tz)),
+			single(query.clock) !== "24"
 		),
 		code,
 		joinUrl,

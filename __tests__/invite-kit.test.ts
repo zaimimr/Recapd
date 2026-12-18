@@ -28,11 +28,11 @@ describe("invite kit urls", () => {
 		expect(buildJoinUrl("ABC123")).toBe("https://recapd.app/join/ABC123");
 	});
 	it("builds image and print urls with an encoded time zone", () => {
-		expect(buildKitImageUrl("ABC123", "story", "Europe/Oslo")).toBe(
-			"https://recapd.app/api/kit/image?code=ABC123&format=story&tz=Europe%2FOslo"
+		expect(buildKitImageUrl("ABC123", "story", "Europe/Oslo", "24")).toBe(
+			"https://recapd.app/api/kit/image?code=ABC123&format=story&tz=Europe%2FOslo&clock=24"
 		);
-		expect(buildKitPrintUrl("ABC123", "table", "Europe/Oslo")).toBe(
-			"https://recapd.app/kit/ABC123/print?format=table&tz=Europe%2FOslo"
+		expect(buildKitPrintUrl("ABC123", "table", "Europe/Oslo", "12")).toBe(
+			"https://recapd.app/kit/ABC123/print?format=table&tz=Europe%2FOslo&clock=12"
 		);
 	});
 });

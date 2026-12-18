@@ -14,21 +14,32 @@ function deviceTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
 
+function deviceClock(): string {
+	const { hourCycle } = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions();
+	return hourCycle === "h23" || hourCycle === "h24" ? "24" : "12";
+}
+
 export function buildJoinUrl(code: string): string {
 	return `${BASE_URL}/join/${code}`;
 }
 
-export function buildKitImageUrl(code: string, format: KitFormat, timeZone = deviceTimeZone()) {
-	const params = new URLSearchParams({ code, format, tz: timeZone });
+export function buildKitImageUrl(
+	code: string,
+	format: KitFormat,
+	timeZone = deviceTimeZone(),
+	clock = deviceClock()
+) {
+	const params = new URLSearchParams({ code, format, tz: timeZone, clock });
 	return `${BASE_URL}/api/kit/image?${params.toString()}`;
 }
 
 export function buildKitPrintUrl(
 	code: string,
 	format: KitPrintFormat,
-	timeZone = deviceTimeZone()
+	timeZone = deviceTimeZone(),
+	clock = deviceClock()
 ) {
-	const params = new URLSearchParams({ format, tz: timeZone });
+	const params = new URLSearchParams({ format, tz: timeZone, clock });
 	return `${BASE_URL}/kit/${code}/print?${params.toString()}`;
 }
 

@@ -36,6 +36,9 @@ describe("formatDateLabel", () => {
 	it("uses the given zone so after-midnight events keep their local date", () => {
 		expect(formatDateLabel("2026-10-10T22:30:00Z", "Europe/Oslo")).toBe("Sun, Oct 11 · 12:30 AM");
 		expect(formatDateLabel("2026-10-10T22:30:00Z", "UTC")).toBe("Sat, Oct 10 · 10:30 PM");
+		expect(formatDateLabel("2026-10-10T22:30:00Z", "Europe/Oslo", false)).toBe(
+			"Sun, Oct 11 · 00:30"
+		);
 	});
 });
 
