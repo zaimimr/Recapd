@@ -9,6 +9,15 @@ const WINDOW_SETUP = `#if os(iOS) || os(tvOS)
 #endif
 `;
 
+const DEBUG_WINDOW_SETUP = `#if DEBUG
+    window = UIWindow(frame: UIScreen.main.bounds)
+    factory.startReactNative(
+      withModuleName: "main",
+      in: window,
+      launchOptions: launchOptions)
+#endif
+`;
+
 const SCENE_DELEGATE = `
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
   var window: UIWindow?
@@ -23,6 +32,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       let appDelegate = UIApplication.shared.delegate as? AppDelegate,
       let factory = appDelegate.reactNativeFactory
     else { return }
+
+#if DEBUG
+    if let window = appDelegate.window {
+      window.windowScene = windowScene
+      self.window = window
+      window.makeKeyAndVisible()
+      return
+    }
+#endif
 
     var launchOptions: [UIApplication.LaunchOptionsKey: Any] = [:]
     if let url = connectionOptions.urlContexts.first?.url {
@@ -85,7 +103,7 @@ function withSceneLifecycle(config) {
 		if (!contents.includes(WINDOW_SETUP)) {
 			throw new Error("withSceneLifecycle: AppDelegate window setup not found");
 		}
-		contents = contents.replace(WINDOW_SETUP, "");
+		contents = contents.replace(WINDOW_SETUP, DEBUG_WINDOW_SETUP);
 		cfg.modResults.contents = contents + SCENE_DELEGATE;
 		return cfg;
 	});
