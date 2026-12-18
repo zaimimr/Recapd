@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import ImageIO
 
@@ -55,5 +56,29 @@ func removeLocationMetadata(at url: URL) -> Bool {
     kCGImageMetadataShouldExcludeGPS: kCFBooleanTrue as Any,
   ] as CFDictionary
   guard CGImageDestinationCopyImageSource(destination, source, options, nil) else { return false }
+  return (try? FileManager.default.replaceItemAt(url, withItemAt: output)) != nil
+}
+
+func removeVideoLocationMetadata(at url: URL) async -> Bool {
+  let asset = AVURLAsset(url: url)
+  guard let metadata = try? await asset.load(.metadata),
+        metadata.contains(where: { $0.identifier == .quickTimeMetadataLocationISO6709
+          || $0.identifier == .quickTimeUserDataLocationISO6709
+          || $0.commonKey == .commonKeyLocation }),
+        let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+        let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+          .volumeAvailableCapacityForImportantUsage,
+        free > Int64(size) + 200 * 1024 * 1024,
+        let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough)
+  else { return false }
+  let output = url.deletingLastPathComponent()
+    .appendingPathComponent("nogps-\(url.lastPathComponent)")
+  try? FileManager.default.removeItem(at: output)
+  defer { try? FileManager.default.removeItem(at: output) }
+  export.outputURL = output
+  export.outputFileType = url.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
+  export.metadataItemFilter = .forSharing()
+  await export.export()
+  guard export.status == .completed else { return false }
   return (try? FileManager.default.replaceItemAt(url, withItemAt: output)) != nil
 }

@@ -398,7 +398,9 @@ final class UploadManager: NSObject, URLSessionDelegate, URLSessionTaskDelegate,
     } else {
       throw UploaderError.invalidInput("missing asset identifier or file URI")
     }
-    if job.mediaType != "video" {
+    if job.mediaType == "video" {
+      _ = await removeVideoLocationMetadata(at: stage.url)
+    } else {
       _ = removeLocationMetadata(at: stage.url)
     }
     return stage.url
