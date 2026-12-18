@@ -2,6 +2,7 @@ import { RecapdUploader, type UploadItemInput } from "recapd-uploader";
 import { useAuthStore } from "@/store/authStore";
 import type { MediaItemInsert, MediaItemWithUser } from "@/types/database";
 import { hasActiveProfile } from "./activeProfile";
+import { track, trackUploadFailure } from "./analytics";
 import { logger } from "./logger";
 import { addUploadBreadcrumb, captureSentryMessage } from "./sentry";
 import { supabase } from "./supabase";
@@ -101,6 +102,11 @@ function installListenersOnce() {
 			elapsedMs && elapsedMs > 0 && bytes > 0
 				? Math.round(((bytes * 8) / (elapsedMs / 1000) / 1e6) * 10) / 10
 				: null;
+		track("upload_completed", {
+			media_type: mediaType,
+			megabytes: Math.round((bytes / 1e6) * 10) / 10,
+			seconds: elapsedMs === null ? null : Math.round(elapsedMs / 1000),
+		});
 		logger.info("[up] DONE", {
 			uploadId,
 			recorded: Boolean(recorded),
@@ -167,6 +173,7 @@ function installListenersOnce() {
 
 	RecapdUploader.addFailedListener(({ uploadId, error }) => {
 		logger.error("[up] FAILED", new Error(error), { uploadId });
+		trackUploadFailure(error);
 		pendingMeta.delete(uploadId);
 		addUploadBreadcrumb(
 			"recapd.failed",

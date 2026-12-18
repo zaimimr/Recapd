@@ -16,6 +16,7 @@ import SelectionPhotoViewer from "@/components/SelectionPhotoViewer";
 import { Button, EmptyState, IconButton, NavBar, Screen } from "@/components/ui";
 import Icon from "@/components/ui/Icon";
 import { CONTENT_MAX_WIDTH, radius, space, theme, type } from "@/constants/theme";
+import { track } from "@/lib/analytics";
 import { checkDiskBudget, formatBytes } from "@/lib/diskSpace";
 import { logger } from "@/lib/logger";
 import {
@@ -300,6 +301,7 @@ export default function ContributeScreen() {
 			}
 
 			const scanned = scanResult.media.filter(passesDurationLimit);
+			track("auto_find_result", { found: scanned.length, timed_out: scanResult.timedOut });
 
 			if (!streamedAny) {
 				setStep(scanned.length > 0 ? "select" : "empty");

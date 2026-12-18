@@ -1181,6 +1181,13 @@ export const useEventStore = create<EventState>((set, get) => {
 				return { added: 0, skipped: photos.length };
 			}
 
+			const startedVideos = newPhotos.filter((photo) => photo.mediaType === "video").length;
+			track("upload_started", {
+				count: newPhotos.length,
+				photos: newPhotos.length - startedVideos,
+				videos: startedVideos,
+			});
+
 			const newUploads = await mapWithConcurrency(
 				newPhotos,
 				VIDEO_THUMBNAIL_BATCH_SIZE,
@@ -1422,6 +1429,7 @@ export const useEventStore = create<EventState>((set, get) => {
 					isLoading: false,
 				}));
 
+				track("event_deleted");
 				return true;
 			} catch (error) {
 				logger.error("Delete event error", error, { eventId, userId });
@@ -1583,6 +1591,7 @@ export const useEventStore = create<EventState>((set, get) => {
 				if (data?.status !== "left") {
 					return { success: false };
 				}
+				track("event_left", { removed_media: removeMedia });
 
 				const removals: [string, string[]][] = [
 					["event-photos", data.storage_paths ?? []],

@@ -20,13 +20,14 @@ import "react-native-reanimated";
 import "react-native-url-polyfill/auto";
 
 import { theme } from "@/constants/theme";
-import { identifyUser, trackScreen } from "@/lib/analytics";
+import { identifyUser, trackError, trackScreen } from "@/lib/analytics";
 import { installBackgroundUploadTask } from "@/lib/backgroundUpload";
 import {
 	flushTelemetryQueue,
 	installTelemetry,
 	logger,
 	normalizeRoute,
+	setErrorSink,
 	setTelemetryContext,
 	traceEvent,
 	traceScreen,
@@ -47,6 +48,7 @@ export const unstable_settings = {
 };
 
 SplashScreen.preventAutoHideAsync();
+setErrorSink(trackError);
 
 export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
 	const pathname = usePathname();

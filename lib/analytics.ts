@@ -25,6 +25,23 @@ export function track(event: string, properties?: Props): void {
 	getClient()?.capture(event, properties);
 }
 
+function withoutIdentifiers(text: string): string {
+	return text
+		.replace(/\S*[/\\]\S*/g, "")
+		.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/gi, "")
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 80);
+}
+
+export function trackUploadFailure(error: string): void {
+	track("upload_failed", { reason: withoutIdentifiers(error) || "unknown" });
+}
+
+export function trackError(message: string): void {
+	track("error_logged", { message: withoutIdentifiers(message) || "unknown" });
+}
+
 export function trackScreen(route: string): void {
 	getClient()?.screen(route);
 }

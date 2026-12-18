@@ -1,7 +1,6 @@
 import Constants from "expo-constants";
 import { Platform } from "react-native";
 import { containsInvite } from "@/lib/telemetryPrivacy";
-
 import type { Database, Json } from "@/types/database";
 
 const isDev =
@@ -522,6 +521,12 @@ function forwardToSentry(
 	}
 }
 
+let errorSink: ((message: string) => void) | null = null;
+
+export function setErrorSink(sink: ((message: string) => void) | null): void {
+	errorSink = sink;
+}
+
 export const logger = {
 	debug(message: string, context?: LogContext) {
 		emit("log", message, undefined, context);
@@ -540,5 +545,6 @@ export const logger = {
 	},
 	error(message: string, error?: unknown, context?: LogContext) {
 		emit("error", message, error, context);
+		errorSink?.(message);
 	},
 };

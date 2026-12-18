@@ -34,6 +34,7 @@ import {
 import Gradient from "@/components/ui/Gradient";
 import Icon from "@/components/ui/Icon";
 import { CONTENT_MAX_WIDTH, radius, shadow, space, theme, type } from "@/constants/theme";
+import { track } from "@/lib/analytics";
 import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
 import { checkDiskBudget, formatBytes } from "@/lib/diskSpace";
 import {
@@ -555,6 +556,12 @@ export default function EventScreen() {
 			showSavePermissionAlert();
 			return;
 		}
+
+		track("media_saved", {
+			saved: successCount,
+			failed: failureCount,
+			requested: mediaToDownload.length,
+		});
 
 		const remaining = mediaToDownload.length - successCount;
 		const savedLine =

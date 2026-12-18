@@ -5,6 +5,7 @@ import * as Crypto from "expo-crypto";
 import { Platform } from "react-native";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { track } from "@/lib/analytics";
 import { logger } from "@/lib/logger";
 import { supabase } from "@/lib/supabase";
 import type {
@@ -188,7 +189,9 @@ async function getUserByAuthUserId(authUserId: string): Promise<User | null> {
 async function recoverProfile(authUserId: string, deviceId: string): Promise<User | null> {
 	const { data, error } = await supabase.rpc("recover_profile", { p_device_id: deviceId });
 	if (error) throw error;
-	return data ? getUserByAuthUserId(authUserId) : null;
+	if (!data) return null;
+	track("profile_recovered");
+	return getUserByAuthUserId(authUserId);
 }
 
 async function syncPrivateUserData(userId: string, updates: UserPrivateDataUpdate): Promise<void> {

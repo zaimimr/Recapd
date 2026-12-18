@@ -21,6 +21,7 @@ import { Avatar } from "@/components/ui";
 import Gradient from "@/components/ui/Gradient";
 import Icon from "@/components/ui/Icon";
 import { gradients, radius, space, theme, type } from "@/constants/theme";
+import { track } from "@/lib/analytics";
 import { saveMediaToCameraRoll } from "@/lib/cameraRollSave";
 import { openSystemSettings } from "@/lib/permissions";
 import {
@@ -371,6 +372,10 @@ export default function PhotoViewer({
 			useNativeDriver: true,
 		}).start();
 	}, [controlsVisible, controlsOpacity]);
+
+	useEffect(() => {
+		if (visible) track("viewer_opened");
+	}, [visible]);
 
 	useEffect(() => {
 		if (!visible) {
