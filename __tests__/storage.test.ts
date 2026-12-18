@@ -486,6 +486,7 @@ describe("storage", () => {
 			rerender({ path: "hook/second.jpg" });
 
 			expect(result.current).toBeNull();
+			await act(async () => {});
 
 			await act(async () => {
 				finishSigning({
@@ -494,6 +495,62 @@ describe("storage", () => {
 				});
 			});
 			expect(result.current).toBe("https://cdn.example.com/hook/second.jpg");
+		});
+
+		it("signs every photo mounted together in one request", async () => {
+			const mockCreateSignedUrl = jest.fn();
+			const mockCreateSignedUrls = jest.fn().mockImplementation(async (paths: string[]) => ({
+				data: paths.map((path) => ({
+					path,
+					signedUrl: path === "batch/broken.jpg" ? null : `https://cdn.example.com/${path}`,
+					error: path === "batch/broken.jpg" ? "Object not found" : null,
+				})),
+				error: null,
+			}));
+			mockedSupabase.storage.from.mockReturnValue({
+				createSignedUrl: mockCreateSignedUrl,
+				createSignedUrls: mockCreateSignedUrls,
+			});
+
+			const results = await Promise.allSettled(
+				["batch/a.jpg", "batch/b.jpg", "batch/a.jpg", "batch/broken.jpg"].map((path) =>
+					resolveStorageUrl(path)
+				)
+			);
+
+			expect(mockCreateSignedUrls).toHaveBeenCalledTimes(1);
+			expect(mockCreateSignedUrls.mock.calls[0][0]).toEqual([
+				"batch/a.jpg",
+				"batch/b.jpg",
+				"batch/broken.jpg",
+			]);
+			expect(mockCreateSignedUrl).not.toHaveBeenCalled();
+			expect(results.map((result) => result.status)).toEqual([
+				"fulfilled",
+				"fulfilled",
+				"fulfilled",
+				"rejected",
+			]);
+			expect((results[1] as PromiseFulfilledResult<string>).value).toBe(
+				"https://cdn.example.com/batch/b.jpg"
+			);
+		});
+
+		it("fails every waiting photo when the batch request fails", async () => {
+			const mockCreateSignedUrls = jest
+				.fn()
+				.mockResolvedValue({ data: null, error: new Error("Too many connections") });
+			mockedSupabase.storage.from.mockReturnValue({
+				createSignedUrl: jest.fn(),
+				createSignedUrls: mockCreateSignedUrls,
+			});
+
+			const results = await Promise.allSettled(
+				["batchfail/a.jpg", "batchfail/b.jpg"].map((path) => resolveStorageUrl(path))
+			);
+
+			expect(mockCreateSignedUrls).toHaveBeenCalledTimes(1);
+			expect(results.map((result) => result.status)).toEqual(["rejected", "rejected"]);
 		});
 
 		it("does not sign again when a transformed photo re-renders", async () => {
@@ -527,6 +584,23 @@ describe("storage", () => {
 			});
 			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(2);
 			expect(result.current).toBe("https://cdn.example.com/hook/expiring.jpg?v=2");
+		});
+
+		it("tries again after a failed signing request instead of leaving the photo blank", async () => {
+			jest.useFakeTimers();
+			const mockCreateSignedUrl = mockSigning();
+			mockCreateSignedUrl.mockRejectedValueOnce(new Error("Network request failed"));
+			const { result } = renderHook(() => useStorageUrl("hook/flaky.jpg"));
+			await act(async () => {
+				await jest.advanceTimersByTimeAsync(0);
+			});
+			expect(result.current).toBeNull();
+
+			await act(async () => {
+				await jest.advanceTimersByTimeAsync(2000);
+			});
+			expect(mockCreateSignedUrl).toHaveBeenCalledTimes(2);
+			expect(result.current).toBe("https://cdn.example.com/hook/flaky.jpg?v=1");
 		});
 
 		it("re-signs once when the image fails to load and never loops", async () => {

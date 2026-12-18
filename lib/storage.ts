@@ -30,6 +30,9 @@ export { cleanupOrphanedUploadSources, UploadSourceUnavailableError };
 const DOWNLOADED_PHOTOS_KEY = "recapd_downloaded_photos";
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
 const SIGNED_URL_REFRESH_BUFFER_MS = 60 * 1000;
+const SIGN_BATCH_MAX = 100;
+const TRANSFORM_SIGN_CONCURRENCY = 4;
+const SIGN_RETRY_DELAYS_MS = [2000, 6000];
 const TUS_PHOTO_TIMEOUT_MS = 30 * 60 * 1000;
 const TUS_VIDEO_TIMEOUT_MS = 60 * 60 * 1000;
 interface SignedUrl {
@@ -882,7 +885,108 @@ function getSignedUrlCacheKey(storagePath: string, options?: ResolveStorageUrlOp
 	return JSON.stringify([storagePath, options?.transform ?? null, options?.bucket ?? null]);
 }
 
-async function createSignedUrl(
+interface SignWaiter {
+	resolve: (signedUrl: SignedUrl) => void;
+	reject: (error: unknown) => void;
+}
+
+interface SignBatch {
+	paths: Map<string, SignWaiter[]>;
+	options?: ResolveStorageUrlOptions;
+}
+
+const signBatches = new Map<string, SignBatch>();
+const transformSignQueue: (() => void)[] = [];
+let activeTransformSigns = 0;
+
+async function flushSignBatch(bucket: string): Promise<void> {
+	const batch = signBatches.get(bucket);
+	if (!batch) return;
+	signBatches.delete(bucket);
+
+	const settle = (path: string, signedUrl: SignedUrl | null, error?: unknown) => {
+		for (const waiter of batch.paths.get(path) ?? []) {
+			if (signedUrl) waiter.resolve(signedUrl);
+			else waiter.reject(error ?? new Error("Signed URL was not returned"));
+		}
+	};
+	const paths = [...batch.paths.keys()];
+
+	if (paths.length === 1) {
+		await signOne(paths[0], batch.options).then(
+			(signedUrl) => settle(paths[0], signedUrl),
+			(error) => settle(paths[0], null, error)
+		);
+		return;
+	}
+
+	try {
+		const { data, error } = await supabase.storage
+			.from(bucket)
+			.createSignedUrls(paths, SIGNED_URL_TTL_SECONDS);
+		if (error || !data) throw error || new Error("Signed URLs were not returned");
+		const expiresAt = Date.now() + SIGNED_URL_TTL_SECONDS * 1000;
+		const signed = new Map(data.map((entry) => [entry.path, entry]));
+		for (const path of paths) {
+			const entry = signed.get(path);
+			if (entry?.signedUrl) settle(path, { url: entry.signedUrl, expiresAt });
+			else settle(path, null, new Error(entry?.error || "Signed URL was not returned"));
+		}
+	} catch (error) {
+		addUploadBreadcrumb(
+			"signedUrl.batchFailed",
+			{ bucket, count: paths.length, errMessage: (error as Error)?.message },
+			"warning"
+		);
+		for (const path of paths) settle(path, null, error);
+	}
+}
+
+function signInBatch(storagePath: string, options?: ResolveStorageUrlOptions): Promise<SignedUrl> {
+	const bucket = options?.bucket ?? getBucketForPath(storagePath);
+	return new Promise((resolve, reject) => {
+		let batch = signBatches.get(bucket);
+		if (!batch) {
+			batch = { paths: new Map(), options };
+			void Promise.resolve().then(() => flushSignBatch(bucket));
+			signBatches.set(bucket, batch);
+		}
+		const waiters = batch.paths.get(storagePath) ?? [];
+		waiters.push({ resolve, reject });
+		batch.paths.set(storagePath, waiters);
+		if (batch.paths.size >= SIGN_BATCH_MAX) void flushSignBatch(bucket);
+	});
+}
+
+function signTransformed(
+	storagePath: string,
+	options: ResolveStorageUrlOptions
+): Promise<SignedUrl> {
+	return new Promise((resolve, reject) => {
+		const run = () => {
+			activeTransformSigns++;
+			signOne(storagePath, options)
+				.then(resolve, reject)
+				.finally(() => {
+					activeTransformSigns--;
+					transformSignQueue.shift()?.();
+				});
+		};
+		if (activeTransformSigns < TRANSFORM_SIGN_CONCURRENCY) run();
+		else transformSignQueue.push(run);
+	});
+}
+
+function createSignedUrl(
+	storagePath: string,
+	options?: ResolveStorageUrlOptions
+): Promise<SignedUrl> {
+	return options?.transform
+		? signTransformed(storagePath, options)
+		: signInBatch(storagePath, options);
+}
+
+async function signOne(
 	storagePath: string,
 	options?: ResolveStorageUrlOptions
 ): Promise<SignedUrl> {
@@ -986,6 +1090,7 @@ export function useStorageUrl(
 		let hasRecovered = false;
 		let currentUrl: string | null = null;
 		let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+		let failedAttempts = 0;
 
 		const sign = () => {
 			resolveSignedUrl(signedPath, optionsRef.current)
@@ -994,6 +1099,7 @@ export function useStorageUrl(
 						return;
 					}
 					currentUrl = url;
+					failedAttempts = 0;
 					setResolved({ cacheKey, url });
 					refreshTimer = setTimeout(
 						sign,
@@ -1001,6 +1107,14 @@ export function useStorageUrl(
 					);
 				})
 				.catch((error) => {
+					if (isCancelled) {
+						return;
+					}
+					const retryDelay = SIGN_RETRY_DELAYS_MS[failedAttempts++];
+					if (retryDelay !== undefined) {
+						refreshTimer = setTimeout(sign, retryDelay);
+						return;
+					}
 					logger.error("Failed to resolve storage URL", error, {
 						storagePath: signedPath,
 						transform: optionsRef.current?.transform ?? null,
