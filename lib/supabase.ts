@@ -63,11 +63,12 @@ export const authStorage = {
 			return;
 		}
 
+		await AsyncStorage.setItem(key, value);
+
 		if (SecureStore) {
+			await SecureStore.deleteItemAsync(key, secureStoreOptions).catch(() => undefined);
 			await SecureStore.setItemAsync(key, value, secureStoreOptions).catch(() => undefined);
 		}
-
-		await AsyncStorage.setItem(key, value);
 	},
 	async removeItem(key: string) {
 		if (hasNoBrowserStorage()) {

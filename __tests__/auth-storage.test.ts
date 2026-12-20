@@ -83,4 +83,27 @@ describe("authStorage", () => {
 	it("returns null when nothing is stored", async () => {
 		expect(await authStorage.getItem(key)).toBeNull();
 	});
+
+	it("recreates the keychain item on write so an older item gets the unlocked-once accessibility", async () => {
+		const SecureStore = jest.requireMock("expo-secure-store");
+		mockSecureStore.set(key, session("old", 1000));
+
+		await authStorage.setItem(key, session("new", 2000));
+
+		const deleteOrder = SecureStore.deleteItemAsync.mock.invocationCallOrder.at(-1);
+		const setOrder = SecureStore.setItemAsync.mock.invocationCallOrder.at(-1);
+		expect(deleteOrder).toBeLessThan(setOrder);
+		expect(mockSecureStore.get(key)).toBe(session("new", 2000));
+		expect(mockAsyncStore.get(key)).toBe(session("new", 2000));
+	});
+
+	it("still saves to AsyncStorage when the keychain is locked", async () => {
+		mockSecureStore.set(key, session("old", 1000));
+		mockKeychain.locked = true;
+
+		await authStorage.setItem(key, session("new", 2000));
+
+		expect(mockSecureStore.get(key)).toBe(session("old", 1000));
+		expect(mockAsyncStore.get(key)).toBe(session("new", 2000));
+	});
 });
