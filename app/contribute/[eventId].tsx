@@ -660,8 +660,8 @@ export default function ContributeScreen() {
 					removeClippedSubviews
 					showsVerticalScrollIndicator={false}
 					getItemLayout={(_, index) => {
-						const length = photoSize + GRID_GAP;
-						return { length, offset: length * Math.floor(index / NUM_COLUMNS), index };
+						const length = photoSize + GRID_GAP * 2;
+						return { length, offset: length * index, index };
 					}}
 					renderItem={({ item, index }) => {
 						const isSelected = selectedIds.has(item.id);
