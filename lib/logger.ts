@@ -222,6 +222,46 @@ function formatError(error: unknown): TelemetryMetadata {
 	};
 }
 
+type ErrorSink = (
+	message: string,
+	info: { cause: ErrorCause | "crash"; detail: string | null }
+) => void;
+
+let errorSink: ErrorSink | null = null;
+
+export type ErrorCause = "network" | "auth" | "server" | "app";
+
+export function classifyErrorCause(details: TelemetryMetadata | undefined): ErrorCause {
+	if (!details) return "app";
+	const text = [details.name, details.message, details.details, details.code]
+		.filter((part) => typeof part === "string")
+		.join(" ");
+	const status = typeof details.status === "number" ? details.status : 0;
+	if (
+		/network request (failed|timed out)|NSURLErrorDomain|internet connection|offline/i.test(text)
+	) {
+		return "network";
+	}
+	if (status === 401 || status === 403 || /JWT expired|refresh.?token|PGRST30[13]/i.test(text)) {
+		return "auth";
+	}
+	if (
+		status >= 500 ||
+		/service unavailable|too many connections|bad gateway|gateway timeout|status 5\d\d/i.test(text)
+	) {
+		return "server";
+	}
+	return "app";
+}
+
+function describeError(details: TelemetryMetadata | undefined): string | null {
+	if (!details) return null;
+	const parts = [details.name, details.message].filter(
+		(part): part is string => typeof part === "string" && part.length > 0
+	);
+	return parts.length ? parts.join(": ") : null;
+}
+
 async function hydrateTelemetryQueue(): Promise<void> {
 	if (telemetryHydrated) return;
 	if (telemetryHydrating) return telemetryHydrating;
@@ -375,6 +415,10 @@ export function installTelemetry(): void {
 					isFatal: Boolean(isFatal),
 				},
 			});
+			errorSink?.("Unhandled JS exception", {
+				cause: "crash",
+				detail: error.message || null,
+			});
 
 			previousHandler(error, isFatal);
 		});
@@ -400,6 +444,10 @@ export function installTelemetry(): void {
 				metadata: {
 					error: errorDetails,
 				},
+			});
+			errorSink?.("Unhandled promise rejection", {
+				cause: "crash",
+				detail: describeError(errorDetails),
 			});
 		});
 	}
@@ -492,10 +540,18 @@ function emit(
 			metadata: {
 				...(payload.context ?? {}),
 				...(errorDetails ? { error: errorDetails } : {}),
+				cause: classifyErrorCause(errorDetails),
 			},
 		});
 
 		forwardToSentry(level, message, error, sanitizeContext(context));
+	}
+
+	if (level === "error") {
+		errorSink?.(message, {
+			cause: classifyErrorCause(errorDetails),
+			detail: describeError(errorDetails),
+		});
 	}
 }
 
@@ -521,9 +577,7 @@ function forwardToSentry(
 	}
 }
 
-let errorSink: ((message: string) => void) | null = null;
-
-export function setErrorSink(sink: ((message: string) => void) | null): void {
+export function setErrorSink(sink: ErrorSink | null): void {
 	errorSink = sink;
 }
 
@@ -545,6 +599,5 @@ export const logger = {
 	},
 	error(message: string, error?: unknown, context?: LogContext) {
 		emit("error", message, error, context);
-		errorSink?.(message);
 	},
 };

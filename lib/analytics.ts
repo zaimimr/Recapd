@@ -38,8 +38,12 @@ export function trackUploadFailure(error: string): void {
 	track("upload_failed", { reason: withoutIdentifiers(error) || "unknown" });
 }
 
-export function trackError(message: string): void {
-	track("error_logged", { message: withoutIdentifiers(message) || "unknown" });
+export function trackError(message: string, info?: { cause: string; detail: string | null }): void {
+	track("error_logged", {
+		message: withoutIdentifiers(message) || "unknown",
+		cause: info?.cause ?? "app",
+		detail: info?.detail ? withoutIdentifiers(info.detail) : null,
+	});
 }
 
 export function trackScreen(route: string): void {

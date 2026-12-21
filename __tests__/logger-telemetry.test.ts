@@ -128,6 +128,27 @@ describe("lib/logger telemetry", () => {
 		);
 	});
 
+	it("tags each logged error with a cause and hands it to the error sink", () => {
+		const { logger, setErrorSink, classifyErrorCause } = loadLogger();
+		const sink = jest.fn();
+		setErrorSink(sink);
+
+		logger.error("Fetch events error", new TypeError("Network request failed"));
+		logger.error("Fetch events error", { message: "JWT expired", code: "PGRST303" });
+		logger.error("Download error", new Error("status 503"));
+		logger.error("Download error", new Error("status 400"));
+		logger.warn("Only a warning", new Error("ignored"));
+
+		expect(sink.mock.calls.map(([message, info]) => [message, info.cause])).toEqual([
+			["Fetch events error", "network"],
+			["Fetch events error", "auth"],
+			["Download error", "server"],
+			["Download error", "app"],
+		]);
+		expect(sink.mock.calls[3][1].detail).toBe("Error: status 400");
+		expect(classifyErrorCause(undefined)).toBe("app");
+	});
+
 	it("flushes queued telemetry to Supabase and clears it on success", async () => {
 		mockAsyncStorage.getItem.mockResolvedValue(
 			JSON.stringify([

@@ -16,6 +16,7 @@ jest.mock("expo-file-system/legacy", () => ({
 	copyAsync: jest.fn(),
 	deleteAsync: jest.fn(),
 	makeDirectoryAsync: jest.fn(),
+	readAsStringAsync: jest.fn().mockResolvedValue(""),
 	readDirectoryAsync: jest.fn(),
 }));
 jest.mock("expo-media-library", () => ({

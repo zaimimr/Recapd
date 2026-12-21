@@ -55,6 +55,7 @@ import {
 } from "@/lib/recapdUploaderBridge";
 import {
 	classifyDownloadError,
+	DownloadError,
 	type DownloadFailureReason,
 	describeDownloadFailure,
 	getDownloadedPhotoIds,
@@ -545,10 +546,9 @@ export default function EventScreen() {
 					outOfSpace = true;
 					break;
 				}
-				logger.error(`Failed to download media ${media.id}`, error, {
-					eventId: id,
-					mediaId: media.id,
-				});
+				if (!(error instanceof DownloadError)) {
+					logger.error("Failed to save media", error, { eventId: id, mediaId: media.id });
+				}
 			}
 		}
 

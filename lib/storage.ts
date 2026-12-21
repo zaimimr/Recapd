@@ -7,6 +7,7 @@ import {
 	downloadAsync,
 	getInfoAsync,
 	makeDirectoryAsync,
+	readAsStringAsync,
 	readDirectoryAsync,
 } from "expo-file-system/legacy";
 import * as ImageManipulator from "expo-image-manipulator";
@@ -1240,8 +1241,17 @@ export async function downloadPhoto(storagePath: string, fileName: string): Prom
 		return downloadResult.uri;
 	}
 
+	const responseBody =
+		downloadResult.status >= 400
+			? await readAsStringAsync(localUri)
+					.then((body) => body.slice(0, 200))
+					.catch(() => null)
+			: null;
 	await deleteCachedDownload(localUri);
-	logger.error("Download error", new Error(`status ${downloadResult.status}`), { storagePath });
+	logger.error("Download error", new Error(`status ${downloadResult.status}`), {
+		storagePath,
+		responseBody,
+	});
 	throw new DownloadError("server");
 }
 
