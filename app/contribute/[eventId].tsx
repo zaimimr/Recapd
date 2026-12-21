@@ -109,8 +109,13 @@ export default function ContributeScreen() {
 	const { eventId } = useLocalSearchParams<{ eventId: string }>();
 	const router = useRouter();
 	const user = useAuthStore((state) => state.user);
-	const { currentEvent, fetchEventById, addPendingUploads, getUploadedPhotoIdsForEvent } =
-		useEventStore();
+	const {
+		currentEvent,
+		fetchEventById,
+		addPendingUploads,
+		getUploadedPhotoIdsForEvent,
+		getAlbumPhotoIdsForEvent,
+	} = useEventStore();
 	const [containerWidth, setContainerWidth] = useState(0);
 	const photoSize = containerWidth
 		? Math.floor((containerWidth - GRID_PADDING * 2 - GRID_GAP * NUM_COLUMNS) / NUM_COLUMNS)
@@ -158,6 +163,7 @@ export default function ContributeScreen() {
 	const [manualPhotos, setManualPhotos] = useState<LocalPhoto[]>([]);
 	const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 	const [uploadedIds, setUploadedIds] = useState<Set<string>>(new Set());
+	const [copyCount, setCopyCount] = useState(0);
 	const [permissionDenied, setPermissionDenied] = useState(false);
 	const [scanError, setScanError] = useState(false);
 	const [previewIndex, setPreviewIndex] = useState<number | null>(null);
@@ -241,6 +247,7 @@ export default function ContributeScreen() {
 		setPhotos([]);
 		setSelectedIds(new Set());
 		setUploadedIds(new Set());
+		setCopyCount(0);
 
 		const slowScanTimer = setTimeout(() => {
 			if (scanRequestIdRef.current === requestId) {
@@ -309,12 +316,20 @@ export default function ContributeScreen() {
 
 			if (user && scanned.length > 0) {
 				getUploadedPhotoIdsForEvent(eventId, user.id, scanned)
-					.then((alreadyUploaded) => {
-						if (scanRequestIdRef.current !== requestId || alreadyUploaded.size === 0) return;
-						setUploadedIds(alreadyUploaded);
+					.then(async (alreadyUploaded) => {
+						if (scanRequestIdRef.current !== requestId) return;
+						const fromOthers = await getAlbumPhotoIdsForEvent(
+							eventId,
+							scanned.filter((p) => !alreadyUploaded.has(p.id))
+						);
+						if (scanRequestIdRef.current !== requestId) return;
+						if (alreadyUploaded.size === 0 && fromOthers.size === 0) return;
+						if (alreadyUploaded.size > 0) setUploadedIds(alreadyUploaded);
+						setCopyCount(fromOthers.size);
 						setSelectedIds((prev) => {
 							const next = new Set(prev);
 							for (const id of alreadyUploaded) next.delete(id);
+							for (const id of fromOthers) next.delete(id);
 							return next;
 						});
 					})
@@ -359,6 +374,7 @@ export default function ContributeScreen() {
 		currentEvent,
 		fetchEventById,
 		getUploadedPhotoIdsForEvent,
+		getAlbumPhotoIdsForEvent,
 		passesDurationLimit,
 		user,
 		maxFileSizeBytes,
@@ -640,8 +656,10 @@ export default function ContributeScreen() {
 						<Text style={styles.selectSummary} numberOfLines={1}>
 							{getSelectionSummary()}
 						</Text>
-						{alreadyUploadedCount > 0 ? (
-							<Text style={styles.selectNote}>{alreadyUploadedCount} already in the album</Text>
+						{alreadyUploadedCount + copyCount > 0 ? (
+							<Text style={styles.selectNote}>
+								{alreadyUploadedCount + copyCount} already in the album
+							</Text>
 						) : null}
 					</View>
 					<View style={styles.selectBarActions}>

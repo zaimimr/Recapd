@@ -300,6 +300,42 @@ function scoreMediaMatch(
 	return score;
 }
 
+function matchLocalToUploaded(
+	localPhotos: LocalPhoto[],
+	uploadedPhotos: Parameters<typeof scoreMediaMatch>[1][]
+): Set<string> {
+	const uploadedCandidates = uploadedPhotos
+		.map((photo) => ({
+			...photo,
+			capturedAt: new Date(photo.captured_at).getTime(),
+		}))
+		.sort((a, b) => a.capturedAt - b.capturedAt);
+	const matchedUploadedIndexes = new Set<number>();
+	const uploadedLocalIds = new Set<string>();
+	const sortedLocalPhotos = [...localPhotos].sort((a, b) => a.creationTime - b.creationTime);
+	for (const localPhoto of sortedLocalPhotos) {
+		let bestIndex = -1;
+		let bestScore = Number.POSITIVE_INFINITY;
+
+		for (let i = 0; i < uploadedCandidates.length; i++) {
+			if (matchedUploadedIndexes.has(i)) continue;
+			const score = scoreMediaMatch(localPhoto, uploadedCandidates[i]);
+			if (score === null) continue;
+			if (score < bestScore) {
+				bestScore = score;
+				bestIndex = i;
+			}
+		}
+
+		if (bestIndex >= 0) {
+			matchedUploadedIndexes.add(bestIndex);
+			uploadedLocalIds.add(localPhoto.id);
+		}
+	}
+
+	return uploadedLocalIds;
+}
+
 async function migratePendingUploads() {
 	const raw = await AsyncStorage.getItem(PENDING_UPLOADS_KEY);
 	if (!raw) return;
@@ -437,6 +473,7 @@ interface EventState {
 		userId: string,
 		localPhotos: LocalPhoto[]
 	) => Promise<Set<string>>;
+	getAlbumPhotoIdsForEvent: (eventId: string, localPhotos: LocalPhoto[]) => Promise<Set<string>>;
 	markNoPhotosToUpload: (eventId: string, userId: string) => Promise<boolean>;
 	getNoPhotosToUpload: (eventId: string, userId: string) => Promise<boolean>;
 	leaveEvent: (
@@ -1496,37 +1533,29 @@ export const useEventStore = create<EventState>((set, get) => {
 
 			if (!uploadedPhotos) return new Set<string>();
 
-			const uploadedCandidates = uploadedPhotos
-				.map((photo) => ({
-					...photo,
-					capturedAt: new Date(photo.captured_at).getTime(),
-				}))
-				.sort((a, b) => a.capturedAt - b.capturedAt);
-			const matchedUploadedIndexes = new Set<number>();
-			const uploadedLocalIds = new Set<string>();
-			const sortedLocalPhotos = [...localPhotos].sort((a, b) => a.creationTime - b.creationTime);
-			for (const localPhoto of sortedLocalPhotos) {
-				let bestIndex = -1;
-				let bestScore = Number.POSITIVE_INFINITY;
+			return matchLocalToUploaded(localPhotos, uploadedPhotos);
+		},
 
-				for (let i = 0; i < uploadedCandidates.length; i++) {
-					if (matchedUploadedIndexes.has(i)) continue;
-					const candidate = uploadedCandidates[i];
-					const score = scoreMediaMatch(localPhoto, candidate);
-					if (score === null) continue;
-					if (score < bestScore) {
-						bestScore = score;
-						bestIndex = i;
-					}
-				}
+		getAlbumPhotoIdsForEvent: async (eventId: string, localPhotos: LocalPhoto[]) => {
+			const uploadedPhotos = await fetchAllRows((from, to) =>
+				supabase
+					.from("media_items")
+					.select(
+						"captured_at, width, height, media_type, duration_milliseconds",
+						from === 0 ? { count: "exact" } : undefined
+					)
+					.eq("event_id", eventId)
+					.order("captured_at", { ascending: true })
+					.order("id", { ascending: true })
+					.range(from, to)
+			).catch((error) => {
+				logger.error("Error fetching album photos", error, { eventId });
+				return null;
+			});
 
-				if (bestIndex >= 0) {
-					matchedUploadedIndexes.add(bestIndex);
-					uploadedLocalIds.add(localPhoto.id);
-				}
-			}
+			if (!uploadedPhotos) return new Set<string>();
 
-			return uploadedLocalIds;
+			return matchLocalToUploaded(localPhotos, uploadedPhotos);
 		},
 
 		markNoPhotosToUpload: async (eventId: string, userId: string) => {

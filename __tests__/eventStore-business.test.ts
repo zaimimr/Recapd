@@ -713,6 +713,31 @@ describe("getUploadedPhotoIdsForEvent", () => {
 	});
 });
 
+describe("getAlbumPhotoIdsForEvent", () => {
+	test("matches local copies of media already in the album", async () => {
+		const chain = buildChain({
+			data: [{ captured_at: new Date(5000).toISOString(), width: 1920, height: 1080 }],
+			error: null,
+		});
+		supabase.from.mockReturnValue(chain);
+
+		const localPhotos = [5000, 90000].map((creationTime, index) => ({
+			id: `local-${index}`,
+			uri: `file://p${index}.jpg`,
+			filename: `p${index}.jpg`,
+			creationTime,
+			width: 1920,
+			height: 1080,
+			duration: 0,
+			mediaType: "photo" as const,
+		}));
+
+		const result = await useEventStore.getState().getAlbumPhotoIdsForEvent("evt1", localPhotos);
+
+		expect([...result]).toEqual(["local-0"]);
+	});
+});
+
 describe("deletePhoto", () => {
 	const photo1 = makeMediaItem({
 		id: "photo-1",
